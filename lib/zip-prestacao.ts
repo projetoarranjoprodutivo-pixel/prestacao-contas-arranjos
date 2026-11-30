@@ -1,14 +1,16 @@
 import { strToU8, zipSync } from "fflate";
 
-export type EntradaZip = { caminho: string; bytes: Uint8Array } | { caminho: string; key: string };
+export type EntradaZip = { caminho: string; bytes: Uint8Array } | { caminho: string; key: string; fotos?: string };
 
 export function gerarZipPrestacao(
   entradas: EntradaZip[],
   abrir: (key: string) => Promise<ArrayBuffer | null>,
+  extrairFotos?: (arquivo: ArrayBuffer) => Promise<Uint8Array | null>,
 ) {
   async function* produzir() {
     const diretorio: Uint8Array[] = [];
     const indisponiveis: string[] = [];
+    const fotosIndisponiveis: string[] = [];
     const limiteZip32 = 0xffffffff;
     let deslocamento = 0;
     let tamanhoDiretorio = 0;
@@ -37,13 +39,28 @@ export function gerarZipPrestacao(
         continue;
       }
       const arquivo = await abrir(entrada.key);
-      if (arquivo) yield empacotar(entrada.caminho, new Uint8Array(arquivo));
-      else indisponiveis.push(entrada.caminho);
+      if (!arquivo) {
+        indisponiveis.push(entrada.caminho);
+        continue;
+      }
+      yield empacotar(entrada.caminho, new Uint8Array(arquivo));
+      if (entrada.fotos && extrairFotos) {
+        let fotos: Uint8Array | null = null;
+        try { fotos = await extrairFotos(arquivo); }
+        catch { fotosIndisponiveis.push(entrada.caminho); }
+        if (fotos) yield empacotar(entrada.fotos, fotos);
+      }
     }
 
     if (indisponiveis.length) {
       yield empacotar("Arquivos_indisponiveis.txt", strToU8(
         "Arquivos cadastrados cujo conteúdo não foi encontrado:\n\n" + indisponiveis.join("\n"),
+      ));
+    }
+    if (fotosIndisponiveis.length) {
+      yield empacotar("Fotos_nao_extraidas.txt", strToU8(
+        "As imagens destes PDFs não puderam ser extraídas. Consulte os relatórios originais no ZIP:\n\n" +
+        fotosIndisponiveis.join("\n"),
       ));
     }
     yield* diretorio;

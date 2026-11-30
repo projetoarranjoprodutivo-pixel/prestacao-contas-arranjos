@@ -52,10 +52,7 @@ export function anexosDoPacote(
   const entradas: EntradaZip[] = [];
   const chaves = new Set<string>();
   const nomes = new Set<string>();
-  function adicionar(arquivo: Arquivo, pasta?: string) {
-    if (chaves.has(arquivo.key)) return;
-    chaves.add(arquivo.key);
-    const nome = nomeSeguro(arquivo.nome || arquivo.key.split("/").at(-1) || "") || "Arquivo";
+  function reservarNome(nome: string, pasta?: string) {
     const ponto = nome.lastIndexOf(".");
     const titulo = ponto > 0 ? nome.slice(0, ponto) : nome;
     const extensao = ponto > 0 ? nome.slice(ponto) : "";
@@ -65,7 +62,17 @@ export function anexosDoPacote(
       caminho = `${prefixo}${titulo} (${i})${extensao}`;
     }
     nomes.add(caminho.toLocaleLowerCase("pt-BR"));
-    entradas.push({ caminho, key: arquivo.key });
+    return caminho;
+  }
+  function adicionar(arquivo: Arquivo, pasta?: string) {
+    if (chaves.has(arquivo.key)) return;
+    chaves.add(arquivo.key);
+    const nome = nomeSeguro(arquivo.nome || arquivo.key.split("/").at(-1) || "") || "Arquivo";
+    const caminho = reservarNome(nome, pasta);
+    const pdf = arquivo.tipo === "application/pdf" || /\.pdf$/i.test(nome) || /\.pdf$/i.test(arquivo.key);
+    const fotos = pasta === tecnicos && pdf
+      ? reservarNome(`Fotos - ${nome.replace(/\.pdf$/i, "")}.pdf`, fisica) : undefined;
+    entradas.push({ caminho, key: arquivo.key, fotos });
   }
 
   const termo = identificarTermo(arquivos(documentosCadastro, "associacoes/"), filtro);
@@ -93,7 +100,8 @@ export function anexosDoPacote(
       const relatorioOriginal = anexo.importacaoHash || anexo.key.endsWith("/relatorio-historico-original.pdf");
       const relatorioNomeado = /\b(RELATORIO|DIAGNOSTICO)\b/.test(nome) &&
         !/\b(FOTO|FOTOS|ENTREGA DE MUDAS|LISTA|PRESENCA)\b/.test(nome);
-      adicionar(anexo, relatorioOriginal || relatorioNomeado ? tecnicos : fisica);
+      const imagem = /^image\//i.test(anexo.tipo || "") || /\.(jpe?g|png|webp|heic|tiff?)$/i.test(nome);
+      adicionar(anexo, !imagem && (relatorioOriginal || relatorioNomeado) ? tecnicos : fisica);
     }
   }
   return entradas;
