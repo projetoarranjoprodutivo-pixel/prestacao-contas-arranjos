@@ -1,4 +1,4 @@
-import { Zip, ZipPassThrough, strToU8 } from "fflate";
+import { strToU8, zipSync } from "fflate";
 import { categoriaDaNota } from "@/lib/classificacao-notas";
 import { competenciaDaNota, type VinculoNotaServico } from "@/lib/notas-servico";
 import { listaJson } from "@/lib/importacao-relatorios";
@@ -17,7 +17,8 @@ type Filtro = { inicio: string; fim: string; tipo: string; termo: string; hashTe
 const normalizar = (texto: string) => texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
 const mesValido = (texto: string | undefined) => texto && /^20\d{2}-(0[1-9]|1[0-2])$/.test(texto) ? texto : "";
 const nomeSeguro = (nome: string) => nome.normalize("NFC").replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_")
-  .trim().replace(/^\.+|[ .]+$/g, "");
+  .trim().replace(/^\.+|[ .]+$/g, "")
+  .replace(/^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?=\.|$)/i, "_$1");
 
 function arquivos(json: string, prefixo: string) {
   return listaJson<Arquivo>(json).filter(arquivo => typeof arquivo?.key === "string" && arquivo.key.startsWith(prefixo));
@@ -101,50 +102,57 @@ export function anexosDoPacote(
 
 export function gerarZipPrestacao(
   entradas: Entrada[],
-  abrir: (key: string) => Promise<ReadableStream<Uint8Array> | null>,
+  abrir: (key: string) => Promise<ArrayBuffer | null>,
 ) {
-  const pendentes: Uint8Array[] = [];
-  const zip = new Zip((erro, bytes) => {
-    if (erro) throw erro;
-    pendentes.push(bytes);
-  });
   async function* produzir() {
+    const diretorio: Uint8Array[] = [];
     const indisponiveis: string[] = [];
+    const limiteZip32 = 0xffffffff;
+    let deslocamento = 0;
+    let tamanhoDiretorio = 0;
+
+    function empacotar(caminho: string, bytes: Uint8Array) {
+      // zipSync grava CRC e tamanhos no cabeçalho local. Mantemos no máximo um
+      // comprovante em memória e guardamos apenas os registros do diretório.
+      const arquivo = zipSync({ [caminho]: bytes }, { level: 0, attrs: caminho.endsWith("/") ? 0x10 : 0 });
+      const fim = arquivo.length - 22;
+      const metadados = new DataView(arquivo.buffer, arquivo.byteOffset + fim, 22);
+      const inicioDiretorio = metadados.getUint32(16, true);
+      const registro = arquivo.slice(inicioDiretorio, fim);
+      if (diretorio.length >= 0xfffe || deslocamento + inicioDiretorio + tamanhoDiretorio + registro.length + 22 >= limiteZip32) {
+        throw new Error("O pacote ultrapassa o limite do formato ZIP.");
+      }
+      new DataView(registro.buffer, registro.byteOffset, registro.byteLength).setUint32(42, deslocamento, true);
+      diretorio.push(registro);
+      tamanhoDiretorio += registro.length;
+      deslocamento += inicioDiretorio;
+      return arquivo.subarray(0, inicioDiretorio);
+    }
+
     for (const entrada of entradas) {
-      const origem = "key" in entrada ? await abrir(entrada.key) : null;
-      if ("key" in entrada && !origem) {
-        indisponiveis.push(entrada.caminho);
+      if ("bytes" in entrada) {
+        yield empacotar(entrada.caminho, entrada.bytes);
         continue;
       }
-      const item = new ZipPassThrough(entrada.caminho);
-      zip.add(item);
-      if ("bytes" in entrada) {
-        item.push(entrada.bytes, true);
-      } else if (origem) {
-        const leitor = origem.getReader();
-        let concluido = false;
-        try {
-          yield* pendentes.splice(0);
-          while (!concluido) {
-            const leitura = await leitor.read();
-            concluido = leitura.done;
-            item.push(leitura.value ?? new Uint8Array(), concluido);
-            yield* pendentes.splice(0);
-          }
-        } finally {
-          if (!concluido) await leitor.cancel();
-          leitor.releaseLock();
-        }
-      }
-      yield* pendentes.splice(0);
+      const arquivo = await abrir(entrada.key);
+      if (arquivo) yield empacotar(entrada.caminho, new Uint8Array(arquivo));
+      else indisponiveis.push(entrada.caminho);
     }
+
     if (indisponiveis.length) {
-      const aviso = new ZipPassThrough("Arquivos_indisponiveis.txt");
-      zip.add(aviso);
-      aviso.push(strToU8("Arquivos cadastrados cujo conteúdo não foi encontrado:\n\n" + indisponiveis.join("\n")), true);
+      yield empacotar("Arquivos_indisponiveis.txt", strToU8(
+        "Arquivos cadastrados cujo conteúdo não foi encontrado:\n\n" + indisponiveis.join("\n"),
+      ));
     }
-    zip.end();
-    yield* pendentes.splice(0);
+    yield* diretorio;
+    const fim = new Uint8Array(22);
+    const registroFinal = new DataView(fim.buffer);
+    registroFinal.setUint32(0, 0x06054b50, true);
+    registroFinal.setUint16(8, diretorio.length, true);
+    registroFinal.setUint16(10, diretorio.length, true);
+    registroFinal.setUint32(12, tamanhoDiretorio, true);
+    registroFinal.setUint32(16, deslocamento, true);
+    yield fim;
   }
   const partes = produzir();
   return new ReadableStream<Uint8Array>({
@@ -154,8 +162,7 @@ export function gerarZipPrestacao(
       else controller.enqueue(parte.value);
     },
     async cancel() {
-      try { await partes.return(undefined); }
-      finally { zip.terminate(); }
+      await partes.return(undefined);
     },
   });
 }
