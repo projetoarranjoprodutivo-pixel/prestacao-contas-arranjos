@@ -86,7 +86,7 @@ export async function POST(request: Request) {
         params.set("associacao", String(cadastro.id));
         return { caminho: item.caminho, url: `/api/admin/prestacao-associacao/oficios?${params}` };
       }
-      return { caminho: item.caminho, url: `/api/admin/documentos-associacao/arquivo?${params}` };
+      return { caminho: item.caminho, fotos: item.fotos, url: `/api/admin/documentos-associacao/arquivo?${params}` };
     });
     return Response.json({
       nome: `Prestacao_Final_${sigla}_${termo.inicio}_${termo.fim}.zip`,

@@ -1,32 +1,12 @@
 import { env } from "cloudflare:workers";
 import {
-  degrees, drawImage, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObjectCopier,
+  degrees, drawImage, PDFDocument, PDFObjectCopier,
   PDFPage, PDFRawStream, PDFRef, StandardFonts, rgb,
 } from "pdf-lib";
+import { dimensao, imagensPdf } from "@/lib/imagens-incorporadas-pdf";
 
 type Registro = { tecnico: string; anexos: { key: string; nome: string; tipo?: string }[] };
 type Orcamento = { restante: number };
-
-function* imagensPdf(recursos: PDFDict | undefined, visitados: Set<PDFRawStream>): Generator<PDFRawStream> {
-  const objetos = recursos?.lookupMaybe(PDFName.of("XObject"), PDFDict);
-  if (!objetos) return;
-  for (const [nome] of objetos.entries()) {
-    const objeto = objetos.lookupMaybe(nome, PDFRawStream);
-    if (!objeto || visitados.has(objeto)) continue;
-    visitados.add(objeto);
-    const tipo = objeto.dict.get(PDFName.of("Subtype"));
-    if (tipo === PDFName.of("Image")) {
-      const largura = dimensao(objeto, "Width"), altura = dimensao(objeto, "Height");
-      if (largura >= 240 && altura >= 160) yield objeto;
-    } else if (tipo === PDFName.of("Form")) {
-      yield* imagensPdf(objeto.dict.lookupMaybe(PDFName.of("Resources"), PDFDict), visitados);
-    }
-  }
-}
-
-function dimensao(objeto: PDFRawStream, chave: string) {
-  return objeto.dict.lookupMaybe(PDFName.of(chave), PDFNumber)?.asNumber() ?? 0;
-}
 
 async function lerAnexo(stream: ReadableStream<Uint8Array>, limite: number) {
   const leitor = stream.getReader();

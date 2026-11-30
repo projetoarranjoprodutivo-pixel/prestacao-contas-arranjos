@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 
-type Manifesto = { nome: string; arquivos: ({ caminho: string; base64: string } | { caminho: string; url: string })[] };
+type Manifesto = { nome: string; arquivos: ({ caminho: string; base64: string } | { caminho: string; url: string; fotos?: string })[] };
 
 const campo = "mt-1 w-full rounded-lg border bg-white px-3 py-2 font-normal";
 const complementos = [
@@ -40,16 +40,18 @@ export default function OficiosAnexosForm({ associacoes, competencias }: {
       const { gerarZipPrestacao } = await import("@/lib/zip-prestacao");
       const entradas = manifesto.arquivos.map(item => "base64" in item
         ? { caminho: item.caminho, bytes: Uint8Array.from(atob(item.base64), letra => letra.charCodeAt(0)) }
-        : { caminho: item.caminho, key: item.url });
+        : { caminho: item.caminho, key: item.url, fotos: item.fotos });
       const totalAnexos = entradas.filter(item => "key" in item).length;
       let lidos = 0;
+      const fotos = entradas.some(item => "fotos" in item && item.fotos)
+        ? (await import("@/lib/fotos-prestacao-browser")).extrairFotosPrestacao : undefined;
       const fluxo = gerarZipPrestacao(entradas, async caminho => {
         setProgresso(`Baixando comprovante ${++lidos} de ${totalAnexos}…`);
         const arquivo = await fetch(caminho, { cache: "no-store" });
         if (arquivo.status === 404) return null;
         if (!arquivo.ok || arquivo.redirected) throw new Error("Não foi possível baixar todos os comprovantes. Gere o pacote novamente.");
         return arquivo.arrayBuffer();
-      });
+      }, fotos);
       const zip = await new Response(fluxo, { headers: { "Content-Type": "application/zip" } }).blob();
       const rodape = new DataView(await zip.slice(-22).arrayBuffer());
       if (rodape.byteLength !== 22 || rodape.getUint32(0, true) !== 0x06054b50 ||
