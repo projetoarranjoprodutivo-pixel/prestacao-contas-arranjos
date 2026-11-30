@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { env } from "cloudflare:workers";
 import { and, between, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -7,7 +8,7 @@ import { getAderesOrAdminUser } from "@/lib/admin";
 import { baseFomento } from "@/lib/fomento-aderes";
 import { numeroMonetario } from "@/lib/moeda";
 import { dadosPrestacaoFinal, type VinculoBancario } from "@/lib/prestacao-final-dados";
-import { anexosDoPacote, gerarZipPrestacao } from "@/lib/prestacao-final-pacote";
+import { anexosDoPacote, termoCadastrado } from "@/lib/prestacao-final-pacote";
 import { modelosPrestacaoFinal, preencherModeloWord } from "@/lib/prestacao-final-word";
 
 export const runtime = "edge";
@@ -76,16 +77,47 @@ export async function POST(request: Request) {
     const anexos = anexosDoPacote(cadastro.documentosJson, documentos, relatorios, {
       ...termo, tipo: termo.tipo || (baseDoTermo ? "Fomento" : "Colaboração"), hashTermo: baseDoTermo?.sha256,
     });
-    const pacote = gerarZipPrestacao([...documentosWord, ...anexos], key => comprovantes.get(key, "arrayBuffer"));
-    return new Response(pacote, {
-      headers: {
-        "Content-Type": "application/zip",
-        "Content-Disposition": `attachment; filename="Prestacao_Final_${sigla}_${termo.inicio}_${termo.fim}.zip"`,
-        "Cache-Control": "private, no-store",
-      },
+    const lista = [...documentosWord, ...anexos].map(item => {
+      if ("bytes" in item) {
+        return { caminho: item.caminho, base64: Buffer.from(item.bytes).toString("base64") };
+      }
+      const params = new URLSearchParams({ key: item.key });
+      if (item.key.startsWith("associacoes/")) {
+        params.set("associacao", String(cadastro.id));
+        return { caminho: item.caminho, url: `/api/admin/prestacao-associacao/oficios?${params}` };
+      }
+      return { caminho: item.caminho, url: `/api/admin/documentos-associacao/arquivo?${params}` };
     });
+    return Response.json({
+      nome: `Prestacao_Final_${sigla}_${termo.inicio}_${termo.fim}.zip`,
+      arquivos: lista,
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (erro) {
     console.error("Falha ao gerar prestação final em Word:", erro);
     return Response.json({ message: "Não foi possível gerar o ofício e os anexos." }, { status: 500 });
   }
+}
+
+
+export async function GET(request: Request) {
+  if (!await getAderesOrAdminUser()) return new Response("Acesso restrito.", { status: 403 });
+  const { searchParams } = new URL(request.url);
+  const id = Number(searchParams.get("associacao"));
+  const key = searchParams.get("key") || "";
+  if (!Number.isSafeInteger(id) || id < 1 || !key.startsWith(`associacoes/${id}/`)) {
+    return new Response("Termo inválido.", { status: 400 });
+  }
+  const cadastro = await getDb().query.associacoes.findFirst({
+    columns: { documentosJson: true },
+    where: and(eq(associacoes.id, id), eq(associacoes.ativo, true)),
+  });
+  if (!cadastro || !termoCadastrado(cadastro.documentosJson, key)) {
+    return new Response("Termo não encontrado.", { status: 404 });
+  }
+  if (!env.BUCKET) return new Response("Armazenamento indisponível.", { status: 503 });
+  const arquivo = await env.BUCKET.get(key, "stream");
+  if (!arquivo) return new Response("Termo não encontrado.", { status: 404 });
+  return new Response(arquivo, {
+    headers: { "Content-Type": "application/pdf", "Cache-Control": "private, no-store" },
+  });
 }
