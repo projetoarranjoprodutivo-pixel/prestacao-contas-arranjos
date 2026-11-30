@@ -10,12 +10,12 @@ const complementos = [
   ["conta", "Banco, agência e conta", 150], ["repasse", "Valor do repasse (R$)", 35],
 ] as const;
 
-export default function OficiosAnexosForm({ associacoes, inicial, competencias }: {
-  associacoes: string[]; inicial: string; competencias: string[];
+export default function OficiosAnexosForm({ associacoes, competencias }: {
+  associacoes: string[]; competencias: string[];
 }) {
   const [gerando, setGerando] = useState(false);
   const [mensagem, setMensagem] = useState("");
-  const [associacao, setAssociacao] = useState(inicial);
+  const [associacao, setAssociacao] = useState("");
 
   async function gerar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
@@ -46,8 +46,7 @@ export default function OficiosAnexosForm({ associacoes, inicial, competencias }
   }
 
   return <section id="oficios-anexos" className="mt-6 scroll-mt-5 rounded-2xl border border-emerald-200 bg-white p-5">
-    <h2 className="text-lg font-bold">Ofício e anexos</h2>
-    <p className="mt-1 text-sm text-slate-600">Baixe o ofício, o relatório final e os três anexos em Word.</p>
+    <p className="text-sm text-slate-600">Baixe o ofício, o relatório final e os três anexos em Word.</p>
     <form className="mt-4 space-y-4" onSubmit={gerar}>
       <fieldset disabled={gerando} className="grid gap-3 sm:grid-cols-3">
         <label className="text-sm font-bold">Associação
