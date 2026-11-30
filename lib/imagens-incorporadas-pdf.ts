@@ -4,8 +4,8 @@ export function* imagensPdf(recursos: PDFDict | undefined, visitados: Set<PDFRaw
   const objetos = recursos?.lookupMaybe(PDFName.of("XObject"), PDFDict);
   if (!objetos) return;
   for (const [nome] of objetos.entries()) {
-    const objeto = objetos.lookupMaybe(nome, PDFRawStream);
-    if (!objeto || visitados.has(objeto)) continue;
+    const objeto = objetos.lookup(nome);
+    if (!(objeto instanceof PDFRawStream) || visitados.has(objeto)) continue;
     visitados.add(objeto);
     const tipo = objeto.dict.get(PDFName.of("Subtype"));
     if (tipo === PDFName.of("Image")) {
