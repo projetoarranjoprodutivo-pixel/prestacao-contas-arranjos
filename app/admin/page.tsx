@@ -23,7 +23,7 @@ import CompetenciasFiltro from "./competencias-filtro";
 import DocumentosAssociacaoAdmin from "./documentos-associacao-admin";
 import ColaboradorAcoes from "./colaborador-acoes";
 import PrestacaoAcoes from "./prestacao-acoes";
-import { associacoesDoColaborador, listarNotasServicoPendentes, type VinculoNotaServico } from "@/lib/notas-servico";
+import { associacoesDoColaborador, chaveAssociacaoNota, listarNotasServicoPendentes, type VinculoNotaServico } from "@/lib/notas-servico";
 import { ehEntregaMudas, quantidadeEntregue, tipoMudaEntregue } from "@/lib/entregas-mudas";
 import {and,count,eq,inArray,or,sql} from "drizzle-orm";
 import { vinculoNotaNasCompetencias } from "@/db/vinculo-nota";
@@ -87,7 +87,6 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
   const filtroAssociacaoDocumentos=aba==="documentos-associacoes"?String(params.associacaoDocumentos||"").trim():"";
   const usaPlanos=aba==="planos";
   const usaPrestacoes=new Set(["resumo","pendencias","pdfs","documentos-associacoes"]).has(aba);
-  const usaDocumentos=new Set(["documentos-associacoes","pendencias"]).has(aba);
   const usaCompetencias=new Set(["resumo","pdfs","prestacoes","planos","documentos-associacoes","pendencias"]).has(aba);
   const [usuarios,todosPlanos,todasPrestacoes,listaAssociacoes,acessos,documentosDasAssociacoes,competenciasPlanos,competenciasPrestacoes,competenciasDocumentos,atividadesMudasOficiais,notasParaResumo]=await Promise.all([
     db.select({id:colaboradores.id,authUserId:colaboradores.authUserId,email:colaboradores.email,nomeCompleto:colaboradores.nomeCompleto,cargo:colaboradores.cargo,associacao:colaboradores.associacao,associacoesJson:colaboradores.associacoesJson,municipiosAtendidosJson:colaboradores.municipiosAtendidosJson,mei:colaboradores.mei,nomeEmpresarial:colaboradores.nomeEmpresarial,cftaCrea:colaboradores.cftaCrea,documentoValidade:colaboradores.documentoValidade,dataAdmissao:colaboradores.dataAdmissao,dataSaida:colaboradores.dataSaida}).from(colaboradores),
@@ -95,7 +94,7 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
     usaPrestacoes?db.select({id:prestacoes.id,authUserId:prestacoes.authUserId,competencia:prestacoes.competencia,associacao:prestacoes.associacao,status:prestacoes.status,atualizadoEm:prestacoes.atualizadoEm}).from(prestacoes).where(inArray(prestacoes.competencia,competenciasSelecionadas)):Promise.resolve([]),
     db.select().from(associacoes),
     aba==="acessos"?db.select().from(usuariosAcesso):Promise.resolve([]),
-    usaDocumentos?db.select().from(documentosAssociacao).where(aba==="pendencias"?undefined:and(filtroAssociacaoDocumentos?eq(documentosAssociacao.associacao,filtroAssociacaoDocumentos):undefined,or(inArray(documentosAssociacao.competencia,competenciasSelecionadas),vinculoNotaNasCompetencias(competenciasSelecionadas)))):Promise.resolve([]),
+    aba==="documentos-associacoes"?db.select().from(documentosAssociacao).where(and(filtroAssociacaoDocumentos?eq(documentosAssociacao.associacao,filtroAssociacaoDocumentos):undefined,or(inArray(documentosAssociacao.competencia,competenciasSelecionadas),vinculoNotaNasCompetencias(competenciasSelecionadas)))):Promise.resolve([]),
     usaCompetencias?db.select({competencia:planosTrabalho.competencia}).from(planosTrabalho).groupBy(planosTrabalho.competencia):Promise.resolve([]),
     usaCompetencias?db.select({competencia:prestacoes.competencia}).from(prestacoes).groupBy(prestacoes.competencia):Promise.resolve([]),
     usaCompetencias?db.select({competencia:documentosAssociacao.competencia}).from(documentosAssociacao).groupBy(documentosAssociacao.competencia):Promise.resolve([]),
@@ -181,7 +180,43 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
   const comPrestacao=new Set(aba==="resumo"||aba==="pendencias"?relatorios.map(p=>`${p.authUserId}|${p.competencia}|${chaveAssociacaoPendencia(p.associacao)}`):[]);
   const admitidoNaCompetencia=(usuario:typeof usuarios[number],competenciaPendente:string)=>ativoNaCompetencia(usuario,competenciaPendente);
   const pendentesPrestacao=aba==="resumo"||aba==="pendencias"?competenciasSelecionadas.flatMap(competenciaPendente=>usuarios.filter(u=>admitidoNaCompetencia(u,competenciaPendente)).flatMap(u=>associacoesVinculadas(u).filter(associacao=>!comPrestacao.has(`${u.authUserId}|${competenciaPendente}|${chaveAssociacaoPendencia(associacao)}`)).map(associacao=>({...u,associacao,competencia:competenciaPendente})))):[];
-  const notasServicoPendentes=aba==="pendencias"?listarNotasServicoPendentes(usuarios,documentosDasAssociacoes,competenciasSelecionadas):[];
+  const colaboradorPendencias = aba === "pendencias"
+    ? usuarios.find(usuario => String(usuario.id) === params.colaboradorPendencias)
+    : undefined;
+  const filtroAssociacaoPendencias = aba === "pendencias" ? params.associacaoPendencias : undefined;
+  const associacaoPendencias = filtroAssociacaoPendencias && (
+    listaAssociacoes.some(item => item.ativo && normalizarNomeAssociacao(item.nome) === filtroAssociacaoPendencias) ||
+    usuarios.some(usuario => associacoesVinculadas(usuario).includes(filtroAssociacaoPendencias) &&
+      competenciasSelecionadas.some(mes => admitidoNaCompetencia(usuario, mes)))
+  ) ? filtroAssociacaoPendencias : undefined;
+  const escopoPendencias = colaboradorPendencias || associacaoPendencias ? {
+    associacoes: new Set(
+      (colaboradorPendencias ? associacoesVinculadas(colaboradorPendencias) : associacaoPendencias ? [associacaoPendencias] : [])
+        .filter(nome => !associacaoPendencias || nome === associacaoPendencias)
+        .map(chaveAssociacaoNota),
+    ),
+    colaboradorId: colaboradorPendencias?.id,
+  } : undefined;
+  const notasServicoPendentes = aba === "pendencias" ? await (async () => {
+    let filtro;
+    if (escopoPendencias) {
+      if (!escopoPendencias.associacoes.size) return [];
+      // Uma nota pode ter sido enviada em outro mês ou sob uma sigla histórica.
+      const nomes = await db.selectDistinct({ associacao: documentosAssociacao.associacao }).from(documentosAssociacao);
+      const correspondentes = nomes.filter(item => escopoPendencias.associacoes.has(chaveAssociacaoNota(item.associacao)))
+        .map(item => item.associacao);
+      if (!correspondentes.length) {
+        return listarNotasServicoPendentes(usuarios, [], competenciasSelecionadas, escopoPendencias);
+      }
+      filtro = inArray(documentosAssociacao.associacao, correspondentes);
+    }
+    const documentos = await db.select({
+      associacao: documentosAssociacao.associacao,
+      competencia: documentosAssociacao.competencia,
+      notasFiscaisJson: documentosAssociacao.notasFiscaisJson,
+    }).from(documentosAssociacao).where(filtro);
+    return listarNotasServicoPendentes(usuarios, documentos, competenciasSelecionadas, escopoPendencias);
+  })() : [];
   const hoje=new Date().toISOString().slice(0,10);const vencidos=(aba==="resumo"||aba==="planos")?usuarios.filter(u=>ativoNaCompetencia(u,hoje.slice(0,7))&&u.documentoValidade<hoje):[];
   const cargos=aba==="planos"?[...usuarios.reduce((acc,u)=>{const cargoOriginal=(u.cargo||"CARGO NÃO INFORMADO").trim().replace(/\s+/g," ").normalize("NFC");const chave=cargoOriginal.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleUpperCase("pt-BR");const cargo=chave==="TECNICO DE CAMPO"?"TÉCNICO DE CAMPO":cargoOriginal.toLocaleUpperCase("pt-BR");const atual=acc.get(chave);if(atual)atual[1]+=1;else acc.set(chave,[cargo,1]);return acc;},new Map<string,[string,number]>()).values()].sort((a,b)=>a[0].localeCompare(b[0],"pt-BR")):[];
   const entregasParaEditar:Array<{prestacaoId:number;atividadeIndex:number;competencia:string;colaborador:string;municipio:string;data:string;tipo:string;quantidade:number;daAgenda:boolean}>=[];
