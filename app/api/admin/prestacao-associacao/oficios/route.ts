@@ -76,7 +76,7 @@ export async function POST(request: Request) {
     const anexos = anexosDoPacote(cadastro.documentosJson, documentos, relatorios, {
       ...termo, tipo: termo.tipo || (baseDoTermo ? "Fomento" : "Colaboração"), hashTermo: baseDoTermo?.sha256,
     });
-    const pacote = gerarZipPrestacao([...documentosWord, ...anexos], key => comprovantes.get(key, "stream"));
+    const pacote = gerarZipPrestacao([...documentosWord, ...anexos], key => comprovantes.get(key, "arrayBuffer"));
     return new Response(pacote, {
       headers: {
         "Content-Type": "application/zip",

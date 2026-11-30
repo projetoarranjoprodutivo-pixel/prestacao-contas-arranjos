@@ -32,7 +32,13 @@ export default function OficiosAnexosForm({ associacoes, competencias }: {
         throw new Error(erro && typeof erro === "object" && "message" in erro && typeof erro.message === "string"
           ? erro.message : "Não foi possível gerar os arquivos.");
       }
-      const url = URL.createObjectURL(await resposta.blob());
+      const zip = await resposta.blob();
+      const rodape = new DataView(await zip.slice(-22).arrayBuffer());
+      if (rodape.byteLength !== 22 || rodape.getUint32(0, true) !== 0x06054b50 ||
+          rodape.getUint32(12, true) + rodape.getUint32(16, true) !== zip.size - 22) {
+        throw new Error("O ZIP chegou incompleto. Gere o pacote novamente.");
+      }
+      const url = URL.createObjectURL(zip);
       const link = document.createElement("a");
       link.href = url;
       link.download = resposta.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] || "Prestacao_Final.zip";
