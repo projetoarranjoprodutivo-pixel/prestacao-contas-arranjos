@@ -2,6 +2,8 @@
 
 import { useState, type FormEvent } from "react";
 
+type Manifesto = { nome: string; arquivos: ({ caminho: string; base64: string } | { caminho: string; url: string })[] };
+
 const campo = "mt-1 w-full rounded-lg border bg-white px-3 py-2 font-normal";
 const complementos = [
   ["termo", "Número do termo", 40], ["processo", "Processo E-Docs", 60],
@@ -14,6 +16,7 @@ export default function OficiosAnexosForm({ associacoes, competencias }: {
   associacoes: string[]; competencias: string[];
 }) {
   const [gerando, setGerando] = useState(false);
+  const [progresso, setProgresso] = useState("");
   const [mensagem, setMensagem] = useState("");
   const [associacao, setAssociacao] = useState("");
 
@@ -21,6 +24,7 @@ export default function OficiosAnexosForm({ associacoes, competencias }: {
     evento.preventDefault();
     if (gerando) return;
     setGerando(true);
+    setProgresso("");
     setMensagem("");
     try {
       const dados = Object.fromEntries(new FormData(evento.currentTarget));
@@ -32,7 +36,21 @@ export default function OficiosAnexosForm({ associacoes, competencias }: {
         throw new Error(erro && typeof erro === "object" && "message" in erro && typeof erro.message === "string"
           ? erro.message : "Não foi possível gerar os arquivos.");
       }
-      const zip = await resposta.blob();
+      const manifesto: Manifesto = await resposta.json();
+      const { gerarZipPrestacao } = await import("@/lib/zip-prestacao");
+      const entradas = manifesto.arquivos.map(item => "base64" in item
+        ? { caminho: item.caminho, bytes: Uint8Array.from(atob(item.base64), letra => letra.charCodeAt(0)) }
+        : { caminho: item.caminho, key: item.url });
+      const totalAnexos = entradas.filter(item => "key" in item).length;
+      let lidos = 0;
+      const fluxo = gerarZipPrestacao(entradas, async caminho => {
+        setProgresso(`Baixando comprovante ${++lidos} de ${totalAnexos}…`);
+        const arquivo = await fetch(caminho, { cache: "no-store" });
+        if (arquivo.status === 404) return null;
+        if (!arquivo.ok || arquivo.redirected) throw new Error("Não foi possível baixar todos os comprovantes. Gere o pacote novamente.");
+        return arquivo.arrayBuffer();
+      });
+      const zip = await new Response(fluxo, { headers: { "Content-Type": "application/zip" } }).blob();
       const rodape = new DataView(await zip.slice(-22).arrayBuffer());
       if (rodape.byteLength !== 22 || rodape.getUint32(0, true) !== 0x06054b50 ||
           rodape.getUint32(12, true) + rodape.getUint32(16, true) !== zip.size - 22) {
@@ -41,7 +59,7 @@ export default function OficiosAnexosForm({ associacoes, competencias }: {
       const url = URL.createObjectURL(zip);
       const link = document.createElement("a");
       link.href = url;
-      link.download = resposta.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] || "Prestacao_Final.zip";
+      link.download = manifesto.nome;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 10000);
     } catch (erro) {
@@ -87,7 +105,7 @@ export default function OficiosAnexosForm({ associacoes, competencias }: {
         </fieldset>
       </details>
       <button type="submit" disabled={gerando || !associacao} className="rounded-lg bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">
-        {gerando ? "Gerando arquivos…" : "Baixar ZIP da prestação final"}
+        {gerando ? progresso || "Preparando documentos…" : "Baixar ZIP da prestação final"}
       </button>
       {mensagem && <p role="alert" className="text-sm text-red-800">{mensagem}</p>}
     </form>
