@@ -8,7 +8,7 @@ type ArquivoNota={vinculoPrestacao?:VinculoNotaServico;competencia?:string;orige
 function normalizar(valor?:string|null){return String(valor||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Z0-9]+/gi," ").trim().toUpperCase();}
 
 // Siglas históricas representam a mesma associação, sem alterar os cadastros.
-function chaveAssociacao(valor:string){const chave=normalizar(valor).replace(/ /g,"");return chave==="APROVIPA"?"APPROVIPA":chave;}
+export function chaveAssociacaoNota(valor:string){const chave=normalizar(valor).replace(/ /g,"");return chave==="APROVIPA"?"APPROVIPA":chave;}
 
 export function competenciaDaNota(nota:ArquivoNota,competenciaEnvio:string){
  if(nota.vinculoPrestacao)return nota.vinculoPrestacao.competencia;
@@ -29,7 +29,7 @@ export function competenciaDaNota(nota:ArquivoNota,competenciaEnvio:string){
 
 export function associacoesDoColaborador(usuario:Pick<ColaboradorNota,"associacao"|"associacoesJson">){
   let lista:string[]=[];try{const dados=JSON.parse(usuario.associacoesJson||"[]");if(Array.isArray(dados))lista=dados.filter((item):item is string=>typeof item==="string"&&!!item.trim());}catch{}
-  if(!lista.length&&usuario.associacao)lista=[usuario.associacao];return [...new Map(lista.map(nome=>[chaveAssociacao(nome),nome])).values()];
+  if(!lista.length&&usuario.associacao)lista=[usuario.associacao];return [...new Map(lista.map(nome=>[chaveAssociacaoNota(nome),nome])).values()];
 }
 
 function arquivos(valor:string){try{const dados=JSON.parse(valor);return Array.isArray(dados)?dados.filter((item):item is ArquivoNota=>!!item&&typeof item==="object"):[];}catch{return [];}}
@@ -39,39 +39,130 @@ function tokensIdentificadores(usuario:ColaboradorNota){
   return [...new Set([usuario.nomeCompleto,usuario.nomeEmpresarial,usuario.email.split("@")[0]].flatMap(valor=>normalizar(valor).split(" ")).filter(parte=>parte.length>=4&&!ignorados.has(parte)&&!/^\d+$/.test(parte)))];
 }
 
-export function notaPertenceAoColaborador(nota:ArquivoNota,usuario:ColaboradorNota,usuariosAssociacao:ColaboradorNota[]){
-  if(nota.vinculoPrestacao)return nota.vinculoPrestacao.colaboradorId===usuario.id;
-  if(nota.origemLeitura==="conteudo"){const cnpj=String(nota.cnpjPrestador||"").replace(/\D/g,"");const mei=String(usuario.mei||"").replace(/\D/g,"");if(cnpj&&mei)return cnpj===mei;const nome=normalizar(nota.prestador);return !!nome&&[usuario.nomeCompleto,usuario.nomeEmpresarial].filter(Boolean).some(candidato=>nome.includes(normalizar(candidato)));}
-  const texto=normalizar(`${nota.nome||""} ${nota.descricao||""} ${nota.key?.split("/").pop()||""} ${nota.fornecedor||""} ${nota.prestador||""} ${nota.cnpjPrestador||""}`);if(!texto)return false;
-  const candidatos=[usuario.nomeCompleto,usuario.nomeEmpresarial,usuario.email.split("@")[0]].map(normalizar).filter(Boolean);
-  if(candidatos.some(candidato=>{
-    if(candidato.length>=5&&texto.includes(candidato))return true;
-    const partes=candidato.split(" ").filter(parte=>parte.length>=3);return partes.length>=2&&partes.filter(parte=>texto.includes(parte)).length>=2;
-  }))return true;
-  const cnpj=String(usuario.mei||"").replace(/\D/g,"");if(cnpj.length>=8&&normalizar(texto).replace(/\D/g,"").includes(cnpj))return true;
-  const outrosTokens=new Set(usuariosAssociacao.filter(outro=>outro.id!==usuario.id).flatMap(tokensIdentificadores));
-  return tokensIdentificadores(usuario).some(token=>!outrosTokens.has(token)&&texto.includes(token));
+function prepararPerfil(usuario: ColaboradorNota, tokensUnicos: string[]) {
+  return {
+    id: usuario.id,
+    cnpj: String(usuario.mei || "").replace(/\D/g, ""),
+    nomes: [usuario.nomeCompleto, usuario.nomeEmpresarial].filter(Boolean).map(normalizar),
+    candidatos: [usuario.nomeCompleto, usuario.nomeEmpresarial, usuario.email.split("@")[0]]
+      .map(normalizar).filter(Boolean)
+      .map(nome => ({ nome, partes: nome.split(" ").filter(parte => parte.length >= 3) })),
+    tokensUnicos,
+  };
+}
+
+function prepararNota(nota: ArquivoNota) {
+  const lida = nota.origemLeitura === "conteudo";
+  const texto = lida ? normalizar(nota.prestador) : normalizar(
+    `${nota.nome || ""} ${nota.descricao || ""} ${nota.key?.split("/").pop() || ""} ${nota.fornecedor || ""} ${nota.prestador || ""} ${nota.cnpjPrestador || ""}`,
+  );
+  const digitos = lida ? String(nota.cnpjPrestador || "").replace(/\D/g, "") : texto.replace(/\D/g, "");
+  return { lida, texto, digitos };
+}
+
+function correspondeAoPerfil(nota: ReturnType<typeof prepararNota>, perfil: ReturnType<typeof prepararPerfil>) {
+  const { lida, texto, digitos } = nota;
+  if (lida && digitos && perfil.cnpj) return digitos === perfil.cnpj;
+  if (!texto) return false;
+  if (lida) return perfil.nomes.some(nome => texto.includes(nome));
+  return perfil.candidatos.some(({ nome, partes }) =>
+    (nome.length >= 5 && texto.includes(nome)) ||
+    (partes.length >= 2 && partes.filter(parte => texto.includes(parte)).length >= 2),
+  ) || (perfil.cnpj.length >= 8 && digitos.includes(perfil.cnpj)) ||
+    perfil.tokensUnicos.some(token => texto.includes(token));
+}
+
+export function notaPertenceAoColaborador(nota: ArquivoNota, usuario: ColaboradorNota, usuariosAssociacao: ColaboradorNota[]) {
+  if (nota.vinculoPrestacao) return nota.vinculoPrestacao.colaboradorId === usuario.id;
+  const outrosTokens = nota.origemLeitura === "conteudo"
+    ? new Set<string>()
+    : new Set(usuariosAssociacao.filter(outro => outro.id !== usuario.id).flatMap(tokensIdentificadores));
+  const tokens = nota.origemLeitura === "conteudo" ? [] : tokensIdentificadores(usuario).filter(token => !outrosTokens.has(token));
+  return correspondeAoPerfil(prepararNota(nota), prepararPerfil(usuario, tokens));
 }
 
 function ehNotaServico(nota:ArquivoNota){return categoriaDaNota(nota)==="servico";}
 
-export function listarNotasServicoPendentes(usuarios:ColaboradorNota[],documentos:DocumentoNota[],competencias:string[]){
-  const porAssociacaoCompetencia=new Map<string,ArquivoNota[]>();
-  for(const item of documentos)for(const nota of arquivos(item.notasFiscaisJson)){const chave=`${chaveAssociacao(item.associacao)}|${competenciaDaNota(nota,item.competencia)}`;porAssociacaoCompetencia.set(chave,[...(porAssociacaoCompetencia.get(chave)||[]),nota]);}
-  const associacoes=[...new Map(usuarios.flatMap(associacoesDoColaborador).map(nome=>[chaveAssociacao(nome),nome])).values()];const pendentes=[];
-  for(const associacao of associacoes){
-    const vinculados=usuarios.filter(usuario=>associacoesDoColaborador(usuario).some(nome=>chaveAssociacao(nome)===chaveAssociacao(associacao)));
-    for(const competencia of competencias){
-      const ativos=vinculados.filter(usuario=>ativoNaCompetencia(usuario,competencia));
-      if(!ativos.length)continue;
-      const notas=(porAssociacaoCompetencia.get(`${chaveAssociacao(associacao)}|${competencia}`)||[]).filter(ehNotaServico);
-      const identificados=ativos.filter(usuario=>notas.some(nota=>notaPertenceAoColaborador(nota,usuario,ativos)));
-      const semIdentificacao=ativos.filter(usuario=>!identificados.includes(usuario));
-      const notasIdentificadas=notas.filter(nota=>nota.vinculoPrestacao||ativos.some(usuario=>notaPertenceAoColaborador(nota,usuario,ativos))).length;
-      const notasGenericasDisponiveis=Math.max(0,notas.length-notasIdentificadas);
-      if(notasGenericasDisponiveis>=semIdentificacao.length)continue;
-      for(const usuario of semIdentificacao){pendentes.push({id:usuario.id,nomeCompleto:usuario.nomeCompleto,cargo:usuario.cargo,email:usuario.email,associacao,competencia});}
+export function listarNotasServicoPendentes(
+  usuarios: ColaboradorNota[],
+  documentos: DocumentoNota[],
+  competencias: string[],
+  filtro?: { associacoes: ReadonlySet<string>; colaboradorId?: number },
+){
+  const meses = new Set(competencias);
+  const porAssociacaoCompetencia = new Map<string, ArquivoNota[]>();
+  for (const item of documentos) {
+    const associacao = chaveAssociacaoNota(item.associacao);
+    if (filtro && !filtro.associacoes.has(associacao)) continue;
+    for (const nota of arquivos(item.notasFiscaisJson)) {
+      const mes = competenciaDaNota(nota, item.competencia);
+      if (!meses.has(mes) || !ehNotaServico(nota)) continue;
+      const chave = `${associacao}|${mes}`;
+      const grupo = porAssociacaoCompetencia.get(chave);
+      if (grupo) grupo.push(nota);
+      else porAssociacaoCompetencia.set(chave, [nota]);
     }
   }
-  return [...new Map(pendentes.map(item=>[`${chaveAssociacao(item.associacao)}|${item.id}|${item.competencia}`,item])).values()];
+
+  const grupos = new Map<string, { nome: string; vinculados: ColaboradorNota[] }>();
+  for (const usuario of usuarios) {
+    for (const nome of associacoesDoColaborador(usuario)) {
+      const chave = chaveAssociacaoNota(nome);
+      if (filtro && !filtro.associacoes.has(chave)) continue;
+      const grupo = grupos.get(chave);
+      if (grupo) {
+        grupo.nome = nome;
+        grupo.vinculados.push(usuario);
+      } else {
+        grupos.set(chave, { nome, vinculados: [usuario] });
+      }
+    }
+  }
+
+  const pendentes = [];
+  for (const [chave, { nome: associacao, vinculados }] of grupos) {
+    for (const competencia of meses) {
+      const ativos = vinculados.filter(usuario => ativoNaCompetencia(usuario, competencia));
+      if (!ativos.length) continue;
+      const notas = porAssociacaoCompetencia.get(`${chave}|${competencia}`) ?? [];
+      const identificados = new Set<number>();
+      let notasGenericasDisponiveis = 0;
+
+      // A atribuição de uma nota genérica depende de todos os colegas ativos
+      // da associação, mesmo quando apenas um colaborador será exibido.
+      const tokensPorUsuario = new Map<number, string[]>();
+      const frequencias = new Map<string, number>();
+      for (const usuario of ativos) {
+        const tokens = tokensIdentificadores(usuario);
+        tokensPorUsuario.set(usuario.id, tokens);
+        for (const token of tokens) frequencias.set(token, (frequencias.get(token) ?? 0) + 1);
+      }
+      const perfis = ativos.map(usuario => prepararPerfil(
+        usuario, (tokensPorUsuario.get(usuario.id) ?? []).filter(token => frequencias.get(token) === 1),
+      ));
+      for (const nota of notas) {
+        if (nota.vinculoPrestacao) {
+          identificados.add(nota.vinculoPrestacao.colaboradorId);
+          continue;
+        }
+        let identificada = false;
+        const preparada = prepararNota(nota);
+        for (const perfil of perfis) {
+          if (correspondeAoPerfil(preparada, perfil)) {
+            identificada = true;
+            identificados.add(perfil.id);
+          }
+        }
+        if (!identificada) notasGenericasDisponiveis++;
+      }
+
+      const semIdentificacao = ativos.filter(usuario => !identificados.has(usuario.id));
+      if (notasGenericasDisponiveis >= semIdentificacao.length) continue;
+      for (const usuario of semIdentificacao) {
+        if (filtro?.colaboradorId !== undefined && usuario.id !== filtro.colaboradorId) continue;
+        pendentes.push({id:usuario.id,nomeCompleto:usuario.nomeCompleto,cargo:usuario.cargo,email:usuario.email,associacao,competencia});
+      }
+    }
+  }
+  return pendentes;
 }
