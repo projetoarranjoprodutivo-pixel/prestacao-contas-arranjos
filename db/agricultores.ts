@@ -24,15 +24,18 @@ async function bancoAgricultores() {
     associacao TEXT NOT NULL,
     municipio TEXT NOT NULL,
     revisao INTEGER NOT NULL,
-    celular TEXT NOT NULL DEFAULT ''
+    celular TEXT NOT NULL DEFAULT '',
+    excluido INTEGER NOT NULL DEFAULT 0
   )`).run();
-  const temCelular = async () => (await banco.prepare("PRAGMA table_info(cadastro_agricultores)")
-    .all<{ name: string }>()).results.some(coluna => coluna.name === "celular");
-  if (!await temCelular()) {
+  const colunas = async () => new Set((await banco.prepare("PRAGMA table_info(cadastro_agricultores)")
+    .all<{ name: string }>()).results.map(coluna => coluna.name));
+  const existentes = await colunas();
+  for (const [nome, definicao] of [["celular", "TEXT NOT NULL DEFAULT ''"], ["excluido", "INTEGER NOT NULL DEFAULT 0"]]) {
+    if (existentes.has(nome)) continue;
     try {
-      await banco.prepare("ALTER TABLE cadastro_agricultores ADD COLUMN celular TEXT NOT NULL DEFAULT ''").run();
+      await banco.prepare(`ALTER TABLE cadastro_agricultores ADD COLUMN ${nome} ${definicao}`).run();
     } catch (erro) {
-      if (!await temCelular()) throw erro;
+      if (!(await colunas()).has(nome)) throw erro;
     }
   }
   return banco;
@@ -40,9 +43,14 @@ async function bancoAgricultores() {
 
 export async function listarAgricultores() {
   const banco = await bancoAgricultores();
-  const alterados = await banco.prepare("SELECT id, nome, associacao, municipio, revisao, celular FROM cadastro_agricultores").all<Agricultor>();
+  const alterados = await banco.prepare(
+    "SELECT id, nome, associacao, municipio, revisao, celular, excluido FROM cadastro_agricultores",
+  ).all<Agricultor & { excluido: number }>();
   const registros = new Map(iniciais);
-  for (const agricultor of alterados.results) registros.set(agricultor.id, agricultor);
+  for (const { excluido, ...agricultor } of alterados.results) {
+    if (excluido) registros.delete(agricultor.id);
+    else registros.set(agricultor.id, agricultor);
+  }
   return [...registros.values()];
 }
 
@@ -114,13 +122,33 @@ export async function gravarAgricultor(
     if (resultado.meta.changes === 1) return true;
     if (editar) return false;
     const existente = await banco.prepare(
-      "SELECT 1 AS igual FROM cadastro_agricultores WHERE id = ? AND nome = ? AND associacao = ? AND municipio = ? AND celular = ?",
+      "SELECT 1 AS igual FROM cadastro_agricultores WHERE id = ? AND nome = ? AND associacao = ? AND municipio = ? AND celular = ? AND excluido = 0",
     ).bind(id, nome, associacao, municipio, celular ?? "").first();
     return existente !== null;
   }
   const resultado = await banco.prepare(`
     UPDATE cadastro_agricultores SET nome = ?, associacao = ?, municipio = ?, celular = COALESCE(?, celular), revisao = revisao + 1
-    WHERE id = ? AND revisao = ?
+    WHERE id = ? AND revisao = ? AND excluido = 0
   `).bind(nome, associacao, municipio, celular ?? null, id, revisao).run();
+  return resultado.meta.changes === 1;
+}
+
+export async function excluirAgricultor(id: string, revisao: number) {
+  const banco = await bancoAgricultores();
+  if (revisao === 0) {
+    const inicial = iniciais.get(id);
+    if (!inicial) return false;
+    // A lista original é carregada de um arquivo, por isso a exclusão precisa ficar registrada no banco.
+    const resultado = await banco.prepare(`
+      INSERT INTO cadastro_agricultores (id, nome, associacao, municipio, revisao, excluido)
+      VALUES (?, ?, ?, ?, 1, 1) ON CONFLICT(id) DO NOTHING
+    `).bind(id, inicial.nome, inicial.associacao, inicial.municipio).run();
+    return resultado.meta.changes === 1;
+  }
+
+  const resultado = await banco.prepare(`
+    UPDATE cadastro_agricultores SET excluido = 1, revisao = revisao + 1
+    WHERE id = ? AND revisao = ? AND excluido = 0
+  `).bind(id, revisao).run();
   return resultado.meta.changes === 1;
 }

@@ -46,8 +46,11 @@ export function CadastroAgricultores({ grupos, registros, associacaoInicial, mun
   const router = useRouter();
   const [formulario, setFormulario] = useState<(Agricultor & { editar: boolean }) | null>(null);
   const [salvando, setSalvando] = useState(false);
+  const [excluindo, setExcluindo] = useState<string | null>(null);
+  const [erroExclusao, setErroExclusao] = useState<{ id: string; mensagem: string } | null>(null);
   const [mensagem, setMensagem] = useState("");
   const [erro, setErro] = useState("");
+  const ocupado = salvando || excluindo !== null;
 
   function abrir(agricultor: Agricultor, editar = true) {
     setErro("");
@@ -58,7 +61,7 @@ export function CadastroAgricultores({ grupos, registros, associacaoInicial, mun
 
   async function salvar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
-    if (!formulario || salvando) return;
+    if (!formulario || ocupado) return;
     setSalvando(true);
     setErro("");
     try {
@@ -83,10 +86,37 @@ export function CadastroAgricultores({ grupos, registros, associacaoInicial, mun
     }
   }
 
+  async function excluir({ id, revisao, nome, associacao, municipio }: Agricultor) {
+    if (ocupado || !window.confirm(`Excluir o cadastro de ${nome} (${associacao} · ${municipio})?`)) return;
+    setExcluindo(id);
+    setErroExclusao(null);
+    setMensagem("");
+    try {
+      const resposta = await fetch("/api/admin/agricultores", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, revisao }),
+      });
+      if (!resposta.ok) {
+        const dados = await resposta.json().catch(() => null);
+        const detalhe = dados && typeof dados === "object" && "message" in dados ? dados.message : null;
+        setErroExclusao({ id, mensagem: typeof detalhe === "string" ? detalhe : "Não foi possível excluir o cadastro." });
+        return;
+      }
+      setFormulario(atual => atual?.id === id ? null : atual);
+      setMensagem(`Cadastro de ${nome} excluído.`);
+      router.refresh();
+    } catch {
+      setErroExclusao({ id, mensagem: "Não foi possível excluir o cadastro. Tente novamente." });
+    } finally {
+      setExcluindo(null);
+    }
+  }
+
   return <section className="space-y-4 rounded-xl border bg-white p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 className="text-lg font-bold">Agricultores cadastrados</h2>
-      <button type="button" disabled={salvando} className={botao} onClick={() => abrir({
+      <button type="button" disabled={ocupado} className={botao} onClick={() => abrir({
         id: crypto.randomUUID(), revisao: 0, nome: "", celular: "", associacao: associacaoInicial, municipio: municipioInicial,
       }, false)}>Incluir agricultor</button>
     </div>
@@ -116,7 +146,7 @@ export function CadastroAgricultores({ grupos, registros, associacaoInicial, mun
       </fieldset>
       {erro && <p role="alert" className="text-sm font-bold text-red-800">{erro}</p>}
       <div className="flex flex-wrap gap-3">
-        <button type="submit" disabled={salvando || !formulario.municipio} className={botao}>{salvando ? "Salvando…" : "Salvar cadastro"}</button>
+        <button type="submit" disabled={ocupado || !formulario.municipio} className={botao}>{salvando ? "Salvando…" : "Salvar cadastro"}</button>
         <button type="button" disabled={salvando} className="px-3 py-2 text-sm font-bold" onClick={() => setFormulario(null)}>Cancelar</button>
       </div>
     </form>}
@@ -132,7 +162,13 @@ export function CadastroAgricultores({ grupos, registros, associacaoInicial, mun
               <td className="p-3">{agricultor.associacao}</td>
               <td className="p-3">{agricultor.municipio}</td>
               <td className="whitespace-nowrap p-3">{agricultor.celular || "—"}</td>
-              <td className="p-3"><button type="button" disabled={salvando} className="font-bold text-emerald-800 underline" aria-label={`Editar ${agricultor.nome}`} onClick={() => abrir(agricultor)}>Editar</button></td>
+              <td className="p-3">
+                <div className="flex gap-3">
+                  <button type="button" disabled={ocupado} className="font-bold text-emerald-800 underline disabled:opacity-60" aria-label={`Editar ${agricultor.nome}`} onClick={() => abrir(agricultor)}>Editar</button>
+                  <button type="button" disabled={ocupado} className="font-bold text-red-800 underline disabled:opacity-60" aria-label={`Excluir ${agricultor.nome}`} onClick={() => excluir(agricultor)}>{excluindo === agricultor.id ? "Excluindo…" : "Excluir"}</button>
+                </div>
+                {erroExclusao?.id === agricultor.id && <p role="alert" className="mt-1 text-xs text-red-800">{erroExclusao.mensagem}</p>}
+              </td>
             </tr>)}
           </tbody>
         </table>
