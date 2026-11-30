@@ -46,7 +46,7 @@ export default function OficiosAnexosForm({ associacoes, competencias }: {
   }
 
   return <section id="oficios-anexos" className="mt-6 scroll-mt-5 rounded-2xl border border-emerald-200 bg-white p-5">
-    <p className="text-sm text-slate-600">Baixe o ofício, o relatório final e os três anexos em Word.</p>
+    <p className="text-sm text-slate-600">Baixe o ZIP com os cinco documentos em Word e os comprovantes disponíveis da associação no período.</p>
     <form className="mt-4 space-y-4" onSubmit={gerar}>
       <fieldset disabled={gerando} className="grid gap-3 sm:grid-cols-3">
         <label className="text-sm font-bold">Associação
@@ -81,7 +81,7 @@ export default function OficiosAnexosForm({ associacoes, competencias }: {
         </fieldset>
       </details>
       <button type="submit" disabled={gerando || !associacao} className="rounded-lg bg-emerald-800 px-4 py-2 text-sm font-bold text-white disabled:opacity-60">
-        {gerando ? "Gerando arquivos…" : "Gerar ofício e anexos"}
+        {gerando ? "Gerando arquivos…" : "Baixar ZIP da prestação final"}
       </button>
       {mensagem && <p role="alert" className="text-sm text-red-800">{mensagem}</p>}
     </form>

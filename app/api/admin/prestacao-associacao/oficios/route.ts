@@ -1,6 +1,5 @@
 import { env } from "cloudflare:workers";
 import { and, between, eq } from "drizzle-orm";
-import { zipSync } from "fflate";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { associacoes, documentosAssociacao, prestacoes } from "@/db/schema";
@@ -8,6 +7,7 @@ import { getAderesOrAdminUser } from "@/lib/admin";
 import { baseFomento } from "@/lib/fomento-aderes";
 import { numeroMonetario } from "@/lib/moeda";
 import { dadosPrestacaoFinal, type VinculoBancario } from "@/lib/prestacao-final-dados";
+import { anexosDoPacote, gerarZipPrestacao } from "@/lib/prestacao-final-pacote";
 import { modelosPrestacaoFinal, preencherModeloWord } from "@/lib/prestacao-final-word";
 
 export const runtime = "edge";
@@ -40,8 +40,8 @@ export async function POST(request: Request) {
   }
 
   try {
-    const { DB: banco, ASSETS: arquivos } = env;
-    if (!banco || !arquivos) throw new Error("Banco ou modelos indisponíveis.");
+    const { DB: banco, ASSETS: arquivos, BUCKET: comprovantes } = env;
+    if (!banco || !arquivos || !comprovantes) throw new Error("Banco, modelos ou comprovantes indisponíveis.");
     const termo = entrada.data;
     const db = getDb();
     const cadastro = await db.query.associacoes.findFirst({
@@ -52,6 +52,7 @@ export async function POST(request: Request) {
       db.select({
         authUserId: prestacoes.authUserId, competencia: prestacoes.competencia,
         atividadesJson: prestacoes.atividadesJson, totalMinutos: prestacoes.totalMinutos,
+        anexosJson: prestacoes.anexosJson,
       }).from(prestacoes).where(and(eq(prestacoes.associacao, cadastro.nome), between(prestacoes.competencia, termo.inicio, termo.fim))),
       db.select({
         competencia: documentosAssociacao.competencia, extratosJson: documentosAssociacao.extratosJson,
@@ -69,10 +70,14 @@ export async function POST(request: Request) {
       (!termo.termo || termo.termo.replace(/^0+/, "") === base.numero.replace(/^0+/, "")) ? base : null;
     const { campos: valores, tabelas } = dadosPrestacaoFinal(cadastro, { ...termo, tipo: termo.tipo || (baseDoTermo ? "Fomento" : "Colaboração") }, relatorios, documentos, vinculos, baseDoTermo);
     const sigla = cadastro.nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_-]+/g, "-");
-    const pacote = zipSync(Object.fromEntries(modelos.map(({ nome, bytes }) => [
-      `${nome}_${sigla}.docx`, preencherModeloWord(bytes, valores, tabelas),
-    ])), { level: 0 });
-    return new Response(Uint8Array.from(pacote).buffer, {
+    const documentosWord = modelos.map(({ nome, bytes }) => ({
+      caminho: `${nome}_${sigla}.docx`, bytes: preencherModeloWord(bytes, valores, tabelas),
+    }));
+    const anexos = anexosDoPacote(cadastro.documentosJson, documentos, relatorios, {
+      ...termo, tipo: termo.tipo || (baseDoTermo ? "Fomento" : "Colaboração"), hashTermo: baseDoTermo?.sha256,
+    });
+    const pacote = gerarZipPrestacao([...documentosWord, ...anexos], key => comprovantes.get(key, "stream"));
+    return new Response(pacote, {
       headers: {
         "Content-Type": "application/zip",
         "Content-Disposition": `attachment; filename="Prestacao_Final_${sigla}_${termo.inicio}_${termo.fim}.zip"`,
