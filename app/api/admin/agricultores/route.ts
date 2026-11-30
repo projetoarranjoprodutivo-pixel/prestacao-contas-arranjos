@@ -1,4 +1,4 @@
-import { gravarAgricultor, gruposAgricultores, listarAgricultores } from "@/db/agricultores";
+import { excluirAgricultor, gravarAgricultor, gruposAgricultores, listarAgricultores } from "@/db/agricultores";
 import { getAdminUser } from "@/lib/admin";
 import { chaveMunicipio } from "@/lib/associacoes-municipios";
 import { normalizarNomeAssociacao } from "@/lib/nome-associacao";
@@ -57,4 +57,20 @@ export function POST(request: Request) {
 
 export function PATCH(request: Request) {
   return salvar(request, true);
+}
+
+export async function DELETE(request: Request) {
+  if (!await getAdminUser()) return Response.json({ message: "Acesso restrito." }, { status: 403 });
+
+  const corpo: unknown = await request.json().catch(() => null);
+  const dados = camposEdicao.pick({ id: true, revisao: true }).safeParse(corpo);
+  if (!dados.success) {
+    return Response.json({ message: "Cadastro inválido." }, { status: 400 });
+  }
+
+  const { id, revisao } = dados.data;
+  if (!await excluirAgricultor(id, revisao)) {
+    return Response.json({ message: "O cadastro foi alterado ou já foi excluído. Atualize a página." }, { status: 409 });
+  }
+  return Response.json({ ok: true });
 }
