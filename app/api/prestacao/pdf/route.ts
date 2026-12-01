@@ -188,7 +188,7 @@ export async function GET(request:Request){
     }});
   }
   const [colaborador,associacao]=await Promise.all([db.query.colaboradores.findFirst({where:eq(colaboradores.authUserId,registro.authUserId)}),db.query.associacoes.findFirst({where:eq(associacoes.nome,registro.associacao)})]);
-  const anexos=JSON.parse(registro.anexosJson||"[]") as Array<{key:string;nome:string;tipo:string;diagnosticoAgroindustria?:boolean;diagnosticoIntegral?:boolean}>;
+  const anexos=JSON.parse(registro.anexosJson||"[]") as Array<{key:string;nome:string;tipo:string;diagnosticoAgroindustria?:boolean;diagnosticoIntegral?:boolean;complementoRelatorio?:boolean}>;
   const diagnostico=anexos.find(anexo=>anexo.diagnosticoAgroindustria||anexo.diagnosticoIntegral);
   const origem=diagnostico ? [] : JSON.parse(registro.atividadesJson) as Atividade[];
   const plano = registro.status === "importado" && origem.some(a => !a.unidadeDuracao)
@@ -208,9 +208,14 @@ export async function GET(request:Request){
     if(!bytes)return new Response("Diagnóstico original indisponível",{status:503});
     const pdf=await PDFDocument.create();
     await adicionarCapa(pdf,await carregarFontes(pdf),registro,colaborador||null,associacao||null,true,!!diagnostico.diagnosticoAgroindustria||registro.totalMinutos>0);
-    const original=await PDFDocument.load(bytes);
-    const paginas=await pdf.copyPages(original,original.getPageIndices());
-    paginas.forEach(pagina=>pdf.addPage(pagina));
+    const complementos=anexos.filter(anexo=>anexo.complementoRelatorio);
+    for(const anexo of [diagnostico,...complementos]){
+      const conteudo=anexo===diagnostico?bytes:await env.BUCKET?.get(anexo.key,"arrayBuffer");
+      if(!conteudo)return new Response("PDF complementar indisponível",{status:503});
+      const documento=await PDFDocument.load(conteudo);
+      const paginas=await pdf.copyPages(documento,documento.getPageIndices());
+      paginas.forEach(pagina=>pdf.addPage(pagina));
+    }
     const resultado = await pdf.save({useObjectStreams:false});
     guardarPdfGerado(chave,resultado);
     return respostaPdf(resultado,disposition,nome,"MISS");

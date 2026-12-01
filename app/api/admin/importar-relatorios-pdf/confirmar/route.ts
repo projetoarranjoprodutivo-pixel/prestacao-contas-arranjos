@@ -8,7 +8,7 @@ import {preencherDuracao,minutosDaAtividade,apurarDuracoesRelatorio} from "@/lib
 import { consultorDeAgroindustria, MINUTOS_DIAGNOSTICO_AGROINDUSTRIA } from "@/lib/relatorios-narrativos";
 export const runtime="edge";
 const hash=async(bytes:ArrayBuffer)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
-type Anexo={key:string;nome:string;tipo:string;importacaoHash?:string;dadosHash?:string;diagnosticoAgroindustria?:boolean;diagnosticoIntegral?:boolean};
+type Anexo={key:string;nome:string;tipo:string;importacaoHash?:string;dadosHash?:string;diagnosticoAgroindustria?:boolean;diagnosticoIntegral?:boolean;complementoRelatorio?:boolean};
 export async function POST(request:Request){
  if(!await getAdminUser())return Response.json({message:"ACESSO RESTRITO."},{status:403});
  try{
@@ -19,6 +19,9 @@ export async function POST(request:Request){
  const db=getDb(),pessoa=await db.query.colaboradores.findFirst({where:eq(colaboradores.id,dados.colaboradorId)});if(!pessoa)return Response.json({message:"COLABORADOR NÃO ENCONTRADO."},{status:404});
  const agroindustria = dados.diagnosticoAgroindustria === true;
  const diagnostico = agroindustria || dados.diagnosticoIntegral === true;
+ if(dados.anexarComplemento && (!diagnostico || dados.atividades.length)){
+  return Response.json({message:"O COMPLEMENTO DEVE SER ENVIADO COMO PDF INTEGRAL."},{status:400});
+ }
  if(agroindustria && !consultorDeAgroindustria(pessoa.cargo)){
   return Response.json({message:"SELECIONE O CADASTRO DO CONSULTOR DE AGROINDÚSTRIA PARA IMPORTAR O DIAGNÓSTICO INTEGRAL."},{status:400});
  }
@@ -40,6 +43,20 @@ export async function POST(request:Request){
   if(!vinculos.some(v => v && chaveTexto(v) === chaveTexto(associacao.nome)) ||
      (existente && chaveTexto(existente.associacao) !== chaveTexto(associacao.nome))){
    return Response.json({message:"CONFIRA O VÍNCULO DO COLABORADOR COM A ASSOCIAÇÃO DESTA PRESTAÇÃO."},{status:409});
+  }
+  if(dados.anexarComplemento){
+   if(!existente)return Response.json({message:"É NECESSÁRIO TER UMA PRESTAÇÃO SALVA PARA ANEXAR UM COMPLEMENTO."},{status:409});
+   const key = `prestacoes/${pessoa.authUserId}/${dados.competencia}/complemento-${digest}.pdf`;
+   if(anexos.some(a=>a.key===key||a.importacaoHash===digest)){
+    return Response.json({message:"ESTE PDF JÁ CONSTA NA PRESTAÇÃO.",jaImportado:true});
+   }
+   const anexo:Anexo = {key,nome:arquivo.name,tipo:"application/pdf",importacaoHash:digest,complementoRelatorio:true};
+   await env.BUCKET.put(key,bytes,{metadata:{contentType:"application/pdf"}});
+   const registro=await db.update(prestacoes)
+    .set({anexosJson:JSON.stringify([...anexos,anexo]),atualizadoEm:new Date().toISOString()})
+    .where(and(condicao,eq(prestacoes.atualizadoEm,existente.atualizadoEm))).returning({id:prestacoes.id});
+   if(!registro.length)return Response.json({message:"A PRESTAÇÃO FOI ALTERADA. ATUALIZE A CONFERÊNCIA ANTES DE SALVAR."},{status:409});
+   return Response.json({message:`PDF COMPLEMENTAR SALVO NA PRESTAÇÃO: ${pessoa.nomeCompleto} · ${dados.competencia}.`});
   }
   const key = `prestacoes/${pessoa.authUserId}/${dados.competencia}/diagnostico-${digest}.pdf`;
   const anexo = {key,nome:arquivo.name,tipo:"application/pdf",importacaoHash:digest,...(agroindustria ? {diagnosticoAgroindustria:true} : {diagnosticoIntegral:true})};
