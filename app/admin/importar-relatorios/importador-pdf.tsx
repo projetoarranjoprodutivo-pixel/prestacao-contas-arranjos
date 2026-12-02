@@ -24,17 +24,20 @@ export default function ImportadorPdf({pessoas,associacoes}:{pessoas:Colaborador
    finally{window.clearTimeout(timeout);leituraController.current=null;}
   }setProgresso("");setLendo(false);
  }
- function conferirPdfIntegral(id:string){
+ function abrirConferenciaManual(id:string,integral:boolean){
   setItens(atuais=>atuais.map(item=>item.id===id?{
    ...item,
    erro:undefined,
-   revisaoIntegral:true,
+   revisaoIntegral:integral,
    leitura:{colaboradorId:null,nomeCompleto:"",email:"",competencia:"",associacao:"",descricao:"",atividades:[],avisos:[]},
   }:item));
  }
  return <section className="mt-6 space-y-4"><div className="rounded-2xl border-2 border-emerald-700 bg-emerald-50 p-5"><h2 className="text-xl font-black text-emerald-950">IMPORTAR RELATÓRIOS EM PDF</h2><p className="mt-2 text-sm">Selecione um ou vários relatórios mensais. O sistema lê cada PDF e apresenta as atividades para conferência. Nada é lançado antes de você clicar em salvar.</p><label className="mt-4 block font-bold">SELECIONAR RELATÓRIOS PDF<input type="file" accept="application/pdf,.pdf" multiple disabled={lendo} className={campo} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void ler(files);}}/></label><p className="mt-2 text-xs text-slate-600">Um relatório por profissional e competência, até 20 MB por arquivo. O PDF original será anexado à prestação.</p></div>{progresso&&<div role="status" className="rounded-xl bg-blue-50 p-3"><p className="font-semibold">{progresso}</p><p className="mt-1 text-xs">A leitura pode levar alguns minutos, conforme o tamanho do relatório.</p><button type="button" className="mt-2 text-sm font-bold underline" onClick={()=>{cancelado.current=true;leituraController.current?.abort();}}>Interromper leitura</button></div>}{itens.map(item=>item.leitura?<Conferencia key={item.id} item={item as Item&{leitura:Leitura}} pessoas={pessoas} associacoes={associacoes}/>:<div key={item.id} className="rounded-xl border bg-white p-4"><p className="break-all font-bold">{item.arquivo.name}</p><p role="status" className={item.erro?"mt-2 text-red-800":"mt-2 text-slate-600"}>{item.erro||"Leitura em andamento…"}</p>{item.erro&&<div className="mt-2 flex flex-wrap gap-3">
   <button type="button" className="font-bold text-emerald-800 underline" disabled={lendo} onClick={()=>{setItens(xs=>xs.filter(x=>x.id!==item.id));void ler([item.arquivo]);}}>Tentar ler novamente</button>
-  {item.arquivo.type==="application/pdf"&&item.arquivo.size>0&&item.arquivo.size<=20*1024*1024&&<button type="button" className="font-bold text-emerald-800 underline" disabled={lendo} onClick={()=>conferirPdfIntegral(item.id)}>Conferir PDF integral com capa padrão</button>}
+  {item.arquivo.type==="application/pdf"&&item.arquivo.size>0&&item.arquivo.size<=20*1024*1024&&<>
+   <button type="button" className="font-bold text-emerald-800 underline" disabled={lendo} onClick={()=>abrirConferenciaManual(item.id,false)}>Carregar atividades revisadas manualmente</button>
+   <button type="button" className="font-bold text-emerald-800 underline" disabled={lendo} onClick={()=>abrirConferenciaManual(item.id,true)}>Conferir PDF integral com capa padrão</button>
+  </>}
  </div>}</div>)}</section>;
 }
 function Conferencia({item,pessoas,associacoes}:{item:Item&{leitura:Leitura};pessoas:ColaboradorImportacao[];associacoes:string[]}){
