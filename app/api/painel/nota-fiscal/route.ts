@@ -36,6 +36,7 @@ export async function GET(request: Request) {
   const nota = arquivos.get(chaveArquivoNotaServico(associacao, cadastro.id, competencia))?.find(arquivo => arquivo.key === key);
   if (!nota) return new Response("Nota fiscal não encontrada.", { status: 404 });
 
+  if (!env.BUCKET) return new Response("Armazenamento de documentos indisponível.", { status: 503 });
   const arquivo = await env.BUCKET.get(nota.key, "stream");
   if (!arquivo) return new Response("O arquivo da nota fiscal não está disponível.", { status: 404 });
 
