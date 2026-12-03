@@ -83,7 +83,13 @@ export function notaPertenceAoColaborador(nota: ArquivoNota, usuario: Colaborado
 
 function ehNotaServico(nota:ArquivoNota){return categoriaDaNota(nota)==="servico";}
 
-export function listarNotasServicoPendentes(
+export type ArquivoNotaServico = { key: string; nome: string };
+
+export function chaveArquivoNotaServico(associacao: string, colaboradorId: number, competencia: string) {
+  return `${chaveAssociacaoNota(associacao)}|${colaboradorId}|${competencia}`;
+}
+
+export function avaliarNotasServico(
   usuarios: ColaboradorNota[],
   documentos: DocumentoNota[],
   competencias: string[],
@@ -120,6 +126,17 @@ export function listarNotasServicoPendentes(
   }
 
   const pendentes = [];
+  const arquivosIdentificados = new Map<string, ArquivoNotaServico[]>();
+  function registrarArquivo(associacao: string, colaboradorId: number, competencia: string, nota: ArquivoNota) {
+    if (typeof nota.key !== "string" || !nota.key || (filtro?.colaboradorId !== undefined && colaboradorId !== filtro.colaboradorId)) return;
+    const chave = chaveArquivoNotaServico(associacao, colaboradorId, competencia);
+    const lista = arquivosIdentificados.get(chave);
+    if (lista?.some(arquivo => arquivo.key === nota.key)) return;
+    const arquivo = { key: nota.key, nome: nota.nome || "Nota fiscal" };
+    if (lista) lista.push(arquivo);
+    else arquivosIdentificados.set(chave, [arquivo]);
+  }
+
   for (const [chave, { nome: associacao, vinculados }] of grupos) {
     for (const competencia of meses) {
       const ativos = vinculados.filter(usuario => ativoNaCompetencia(usuario, competencia));
@@ -142,18 +159,16 @@ export function listarNotasServicoPendentes(
       ));
       for (const nota of notas) {
         if (nota.vinculoPrestacao) {
-          identificados.add(nota.vinculoPrestacao.colaboradorId);
+          const { colaboradorId } = nota.vinculoPrestacao;
+          identificados.add(colaboradorId);
+          registrarArquivo(associacao, colaboradorId, competencia, nota);
           continue;
         }
-        let identificada = false;
         const preparada = prepararNota(nota);
-        for (const perfil of perfis) {
-          if (correspondeAoPerfil(preparada, perfil)) {
-            identificada = true;
-            identificados.add(perfil.id);
-          }
-        }
-        if (!identificada) notasGenericasDisponiveis++;
+        const correspondencias = perfis.filter(perfil => correspondeAoPerfil(preparada, perfil));
+        for (const perfil of correspondencias) identificados.add(perfil.id);
+        if (correspondencias.length === 1) registrarArquivo(associacao, correspondencias[0].id, competencia, nota);
+        if (!correspondencias.length) notasGenericasDisponiveis++;
       }
 
       const semIdentificacao = ativos.filter(usuario => !identificados.has(usuario.id));
@@ -164,5 +179,9 @@ export function listarNotasServicoPendentes(
       }
     }
   }
-  return pendentes;
+  return { pendentes, arquivosIdentificados };
+}
+
+export function listarNotasServicoPendentes(...args: Parameters<typeof avaliarNotasServico>) {
+  return avaliarNotasServico(...args).pendentes;
 }
