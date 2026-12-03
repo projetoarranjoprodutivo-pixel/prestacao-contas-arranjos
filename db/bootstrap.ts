@@ -10,63 +10,110 @@ async function criarSenhaInicial() {
   return { salt, hash: hex(resultado) };
 }
 
-let inicializado: Promise<void> | null = null;
+let inicializado = false;
+
+type Coluna = { name: string };
+type TabelaDeAcesso = "usuarios_acesso" | "colaboradores";
+
+const colunasUsuarios = [
+  ["associacao", "TEXT"],
+  ["nome", "TEXT"],
+] as const;
+const colunasColaboradores = [
+  ["data_admissao", "TEXT NOT NULL DEFAULT '2026-03-17'"],
+  ["data_saida", "TEXT"],
+] as const;
+
+async function incluirColunasAusentes(
+  db: NonNullable<typeof env.DB>,
+  tabela: TabelaDeAcesso,
+  existentes: Coluna[],
+  esperadas: readonly (readonly [string, string])[],
+) {
+  for (const [nome, tipo] of esperadas) {
+    if (existentes.some(coluna => coluna.name === nome)) continue;
+    try {
+      await db.prepare(`ALTER TABLE ${tabela} ADD COLUMN ${nome} ${tipo}`).run();
+    } catch (error) {
+      // Outro acesso pode ter aplicado a mesma atualização desde a leitura das colunas.
+      const atuais = await db.prepare(`PRAGMA table_info(${tabela})`).all<Coluna>();
+      if (!atuais.results.some(coluna => coluna.name === nome)) throw error;
+    }
+  }
+}
 
 async function criarTabelasDeAcesso() {
   if (!env.DB) throw new Error("O vínculo DB não está disponível no Worker.");
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS usuarios_acesso (
-    id TEXT PRIMARY KEY NOT NULL,
-    email TEXT NOT NULL,
-    senha_hash TEXT NOT NULL,
-    senha_salt TEXT NOT NULL,
-    funcao TEXT DEFAULT 'colaborador' NOT NULL,
-    ativo INTEGER DEFAULT 1 NOT NULL,
-    criado_em TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
-  )`).run();
-  await env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_usuarios_acesso_email ON usuarios_acesso(email)").run();
-  const colunasUsuario = await env.DB.prepare("PRAGMA table_info(usuarios_acesso)").all<{name:string}>();
-  if (!colunasUsuario.results.some(coluna => coluna.name === "associacao")) await env.DB.prepare("ALTER TABLE usuarios_acesso ADD COLUMN associacao TEXT").run();
-  if (!colunasUsuario.results.some(coluna => coluna.name === "nome")) await env.DB.prepare("ALTER TABLE usuarios_acesso ADD COLUMN nome TEXT").run();
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS sessoes_acesso (
-    token_hash TEXT PRIMARY KEY NOT NULL,
-    usuario_id TEXT NOT NULL,
-    expira_em TEXT NOT NULL,
-    criado_em TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
-  )`).run();
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS codigos_recuperacao (
-    id TEXT PRIMARY KEY NOT NULL,
-    usuario_id TEXT NOT NULL,
-    codigo_hash TEXT NOT NULL,
-    expira_em TEXT NOT NULL,
-    usado INTEGER DEFAULT 0 NOT NULL,
-    criado_em TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
-  )`).run();
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS documentos_associacao (
-    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-    auth_user_id TEXT NOT NULL,
-    associacao TEXT NOT NULL,
-    competencia TEXT NOT NULL,
-    extratos_json TEXT DEFAULT '[]' NOT NULL,
-    notas_fiscais_json TEXT DEFAULT '[]' NOT NULL,
-    criado_em TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    atualizado_em TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
-  )`).run();
-  await env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_documentos_associacao_competencia ON documentos_associacao(associacao, competencia)").run();
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS itens_plano_associacao (
-    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-    item TEXT NOT NULL,
-    descricao TEXT DEFAULT '' NOT NULL,
-    quantidade TEXT DEFAULT '' NOT NULL,
-    unidade TEXT DEFAULT '' NOT NULL,
-    valor_unitario TEXT DEFAULT '' NOT NULL,
-    criado_em TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    atualizado_em TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
-  )`).run();
-  await env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_itens_plano_associacao_item ON itens_plano_associacao(item)").run();
-  const colunasColaborador = await env.DB.prepare("PRAGMA table_info(colaboradores)").all<{name:string}>();
-  if (colunasColaborador.results.length && !colunasColaborador.results.some(coluna => coluna.name === "data_admissao")) await env.DB.prepare("ALTER TABLE colaboradores ADD COLUMN data_admissao TEXT NOT NULL DEFAULT '2026-03-17'").run();
-  if (colunasColaborador.results.length && !colunasColaborador.results.some(coluna => coluna.name === "data_saida")) await env.DB.prepare("ALTER TABLE colaboradores ADD COLUMN data_saida TEXT").run();
-  await garantirUsuariosDosColaboradores();
+  const db = env.DB;
+  const [objetos, usuarios, colaboradores] = await db.batch<Coluna>([
+    db.prepare(`SELECT name FROM sqlite_master WHERE name IN (
+      'usuarios_acesso', 'sessoes_acesso', 'codigos_recuperacao',
+      'documentos_associacao', 'itens_plano_associacao', 'idx_usuarios_acesso_email',
+      'idx_documentos_associacao_competencia', 'idx_itens_plano_associacao_item'
+    )`),
+    db.prepare("PRAGMA table_info(usuarios_acesso)"),
+    db.prepare("PRAGMA table_info(colaboradores)"),
+  ]);
+
+  if (objetos.results.length < 8) {
+    await db.batch([
+      db.prepare(`CREATE TABLE IF NOT EXISTS usuarios_acesso (
+        id TEXT PRIMARY KEY NOT NULL,
+        email TEXT NOT NULL,
+        senha_hash TEXT NOT NULL,
+        senha_salt TEXT NOT NULL,
+        funcao TEXT DEFAULT 'colaborador' NOT NULL,
+        ativo INTEGER DEFAULT 1 NOT NULL,
+        associacao TEXT,
+        nome TEXT,
+        criado_em TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
+      )`),
+      db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_usuarios_acesso_email ON usuarios_acesso(email)"),
+      db.prepare(`CREATE TABLE IF NOT EXISTS sessoes_acesso (
+        token_hash TEXT PRIMARY KEY NOT NULL,
+        usuario_id TEXT NOT NULL,
+        expira_em TEXT NOT NULL,
+        criado_em TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
+      )`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS codigos_recuperacao (
+        id TEXT PRIMARY KEY NOT NULL,
+        usuario_id TEXT NOT NULL,
+        codigo_hash TEXT NOT NULL,
+        expira_em TEXT NOT NULL,
+        usado INTEGER DEFAULT 0 NOT NULL,
+        criado_em TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
+      )`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS documentos_associacao (
+        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+        auth_user_id TEXT NOT NULL,
+        associacao TEXT NOT NULL,
+        competencia TEXT NOT NULL,
+        extratos_json TEXT DEFAULT '[]' NOT NULL,
+        notas_fiscais_json TEXT DEFAULT '[]' NOT NULL,
+        criado_em TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL,
+        atualizado_em TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
+      )`),
+      db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_documentos_associacao_competencia ON documentos_associacao(associacao, competencia)"),
+      db.prepare(`CREATE TABLE IF NOT EXISTS itens_plano_associacao (
+        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+        item TEXT NOT NULL,
+        descricao TEXT DEFAULT '' NOT NULL,
+        quantidade TEXT DEFAULT '' NOT NULL,
+        unidade TEXT DEFAULT '' NOT NULL,
+        valor_unitario TEXT DEFAULT '' NOT NULL,
+        criado_em TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL,
+        atualizado_em TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL
+      )`),
+      db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_itens_plano_associacao_item ON itens_plano_associacao(item)"),
+    ]);
+  }
+  if (usuarios.results.length) {
+    await incluirColunasAusentes(db, "usuarios_acesso", usuarios.results, colunasUsuarios);
+  }
+  if (colaboradores.results.length) {
+    await incluirColunasAusentes(db, "colaboradores", colaboradores.results, colunasColaboradores);
+    await garantirUsuariosDosColaboradores();
+  }
 }
 
 export async function garantirUsuariosDosColaboradores() {
@@ -94,12 +141,11 @@ export async function garantirUsuariosDosColaboradores() {
   return criados;
 }
 
-export function garantirBanco() {
-  if (!inicializado) inicializado = criarTabelasDeAcesso().catch(error => {
-    inicializado = null;
-    throw error;
-  });
-  return inicializado;
+export async function garantirBanco() {
+  if (inicializado) return;
+  // Compartilha apenas o estado concluído. Cada requisição executa suas próprias operações D1.
+  await criarTabelasDeAcesso();
+  inicializado = true;
 }
 
 export async function garantirNomeEmpresarial() {
