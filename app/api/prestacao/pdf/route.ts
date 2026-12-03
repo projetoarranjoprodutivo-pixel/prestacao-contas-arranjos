@@ -178,7 +178,7 @@ export async function GET(request:Request){
     if (!id || (user.role !== "admin" && !isAdminEmail(user.email))) return new Response("Acesso restrito",{status:403});
     return formularioCopiaRevisada(registro.id,url.searchParams.get("publicada") === "1");
   }
-  if (id && env.BUCKET) {
+  if ((id || disposition === "inline") && env.BUCKET) {
     const copia = await env.BUCKET.get(chaveCopiaRevisada(registro),"stream");
     if (copia) return new Response(copia,{headers:{
       "content-type":"application/pdf",
