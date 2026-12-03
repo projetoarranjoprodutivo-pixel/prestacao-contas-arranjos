@@ -1,12 +1,27 @@
 import {ativoNaCompetencia} from "@/lib/vinculo-colaborador";
-import {competenciaDaNota,notaPertenceAoColaborador} from "@/lib/notas-servico";
+import {avaliarNotasServico,chaveAssociacaoNota,competenciaDaNota,notaPertenceAoColaborador} from "@/lib/notas-servico";
 import {categoriaDaNota} from "@/lib/classificacao-notas";
 type Pessoa=Parameters<typeof notaPertenceAoColaborador>[1];
 type Documento={associacao:string;competencia:string;notasFiscaisJson:string};
 type Prestacao={competencia:string;status:string};
 type Nota=Parameters<typeof notaPertenceAoColaborador>[0];
-export const chaveAssociacaoDocumental=(s:string)=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toUpperCase().replace(/[^A-Z0-9]/g,"").replace(/^APROVIPA$/,"APPROVIPA");
-export function associacoesDocumentais(pessoa:Pessoa){let nomes:string[]=[];try{const xs=JSON.parse(pessoa.associacoesJson||"[]");if(Array.isArray(xs))nomes=xs.filter(x=>typeof x==="string"&&x.trim());}catch{}if(pessoa.associacao)nomes.push(pessoa.associacao);return [...new Map(nomes.map(n=>[chaveAssociacaoDocumental(n),n])).values()];}
+export const chaveAssociacaoDocumental = chaveAssociacaoNota;
+export function associacoesDocumentais(pessoa:Pick<Pessoa,"associacao"|"associacoesJson">){let nomes:string[]=[];try{const xs=JSON.parse(pessoa.associacoesJson||"[]");if(Array.isArray(xs))nomes=xs.filter(x=>typeof x==="string"&&x.trim());}catch{}if(pessoa.associacao)nomes.push(pessoa.associacao);return [...new Map(nomes.map(n=>[chaveAssociacaoDocumental(n),n])).values()];}
+
+export function arquivosNotasDocumentais(
+  usuarios: Pessoa[],
+  documentos: Documento[],
+  competencias: string[],
+  associacoes: ReadonlySet<string>,
+  colaboradorId: number,
+) {
+  const perfis = usuarios.map(usuario => ({
+    ...usuario,
+    associacoesJson: JSON.stringify(associacoesDocumentais(usuario)),
+  }));
+  return avaliarNotasServico(perfis, documentos, competencias, { associacoes, colaboradorId }).arquivosIdentificados;
+}
+
 export function montarSituacaoDocumental(pessoa:Pessoa,usuarios:Pessoa[],prestacoes:Prestacao[],documentos:Documento[],anoPedido?:string,agora=new Date()){
  const atual=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit"}).formatToParts(agora);
  const anoAtual=Number(atual.find(p=>p.type==="year")!.value),mesAtual=Number(atual.find(p=>p.type==="month")!.value);
