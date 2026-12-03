@@ -25,7 +25,7 @@ import SituacaoPendenciasFiltro from "./situacao-pendencias-filtro";
 import DocumentosAssociacaoAdmin from "./documentos-associacao-admin";
 import ColaboradorAcoes from "./colaborador-acoes";
 import PrestacaoAcoes from "./prestacao-acoes";
-import { associacoesDoColaborador, chaveAssociacaoNota, listarNotasServicoPendentes, type VinculoNotaServico } from "@/lib/notas-servico";
+import { associacoesDoColaborador, avaliarNotasServico, chaveArquivoNotaServico, chaveAssociacaoNota, listarNotasServicoPendentes, type ArquivoNotaServico, type VinculoNotaServico } from "@/lib/notas-servico";
 import { ehEntregaMudas, quantidadeEntregue, tipoMudaEntregue } from "@/lib/entregas-mudas";
 import {and,count,eq,inArray,or,sql} from "drizzle-orm";
 import { vinculoNotaNasCompetencias } from "@/db/vinculo-nota";
@@ -185,9 +185,10 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
   // atividade, evitando exceder o limite de CPU do Cloudflare Worker.
   const chaveAssociacaoPendencia=(valor:string|null|undefined)=>normalizarNomeAssociacao(valor||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Z0-9]/gi,"").toUpperCase();
   const associacoesVinculadas=(usuario:typeof usuarios[number])=>{let lista:string[]=[];try{const dados=JSON.parse(usuario.associacoesJson||"[]");if(Array.isArray(dados))lista=dados.filter((item):item is string=>typeof item==="string"&&!!item.trim());}catch{}if(!lista.length&&usuario.associacao)lista=[usuario.associacao];return [...new Set(lista.map(normalizarNomeAssociacao).filter(Boolean))];};
-  const comPrestacao=new Set(aba==="resumo"||aba==="pendencias"?relatorios.map(p=>`${p.authUserId}|${p.competencia}|${chaveAssociacaoPendencia(p.associacao)}`):[]);
+  const chavePrestacaoPendencia=(authUserId:string,mes:string,associacao:string|null)=>`${authUserId}|${mes}|${chaveAssociacaoPendencia(associacao)}`;
+  const prestacoesPorCompetencia=new Map(aba==="resumo"||aba==="pendencias"?relatorios.map(p=>[chavePrestacaoPendencia(p.authUserId,p.competencia,p.associacao),p.id]):[]);
   const admitidoNaCompetencia=(usuario:typeof usuarios[number],competenciaPendente:string)=>ativoNaCompetencia(usuario,competenciaPendente);
-  const pendentesPrestacao=aba==="resumo"||aba==="pendencias"?competenciasSelecionadas.flatMap(competenciaPendente=>usuarios.filter(u=>admitidoNaCompetencia(u,competenciaPendente)).flatMap(u=>associacoesVinculadas(u).filter(associacao=>!comPrestacao.has(`${u.authUserId}|${competenciaPendente}|${chaveAssociacaoPendencia(associacao)}`)).map(associacao=>({...u,associacao,competencia:competenciaPendente})))):[];
+  const pendentesPrestacao=aba==="resumo"||aba==="pendencias"?competenciasSelecionadas.flatMap(competenciaPendente=>usuarios.filter(u=>admitidoNaCompetencia(u,competenciaPendente)).flatMap(u=>associacoesVinculadas(u).filter(associacao=>!prestacoesPorCompetencia.has(chavePrestacaoPendencia(u.authUserId,competenciaPendente,associacao))).map(associacao=>({...u,associacao,competencia:competenciaPendente})))):[];
   const colaboradorPendencias = aba === "pendencias"
     ? usuarios.find(usuario => String(usuario.id) === params.colaboradorPendencias)
     : undefined;
@@ -205,16 +206,16 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
     ),
     colaboradorId: colaboradorPendencias?.id,
   } : undefined;
-  const notasServicoPendentes = aba === "pendencias" ? await (async () => {
+  const {pendentes:notasServicoPendentes,arquivosIdentificados:notasPorCompetencia} = aba === "pendencias" ? await (async () => {
     let filtro;
     if (escopoPendencias) {
-      if (!escopoPendencias.associacoes.size) return [];
+      if (!escopoPendencias.associacoes.size) return {pendentes:[],arquivosIdentificados:new Map<string,ArquivoNotaServico[]>()};
       // Uma nota pode ter sido enviada em outro mês ou sob uma sigla histórica.
       const nomes = await db.selectDistinct({ associacao: documentosAssociacao.associacao }).from(documentosAssociacao);
       const correspondentes = nomes.filter(item => escopoPendencias.associacoes.has(chaveAssociacaoNota(item.associacao)))
         .map(item => item.associacao);
       if (!correspondentes.length) {
-        return listarNotasServicoPendentes(usuarios, [], competenciasSelecionadas, escopoPendencias);
+        return avaliarNotasServico(usuarios, [], competenciasSelecionadas, escopoPendencias);
       }
       filtro = inArray(documentosAssociacao.associacao, correspondentes);
     }
@@ -223,8 +224,8 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
       competencia: documentosAssociacao.competencia,
       notasFiscaisJson: documentosAssociacao.notasFiscaisJson,
     }).from(documentosAssociacao).where(filtro);
-    return listarNotasServicoPendentes(usuarios, documentos, competenciasSelecionadas, escopoPendencias);
-  })() : [];
+    return avaliarNotasServico(usuarios, documentos, competenciasSelecionadas, escopoPendencias);
+  })() : {pendentes:[],arquivosIdentificados:new Map<string,ArquivoNotaServico[]>()};
   const hoje=new Date().toISOString().slice(0,10);const vencidos=(aba==="resumo"||aba==="planos")?usuarios.filter(u=>ativoNaCompetencia(u,hoje.slice(0,7))&&u.documentoValidade<hoje):[];
   const cargos=aba==="planos"?[...usuarios.reduce((acc,u)=>{const cargoOriginal=(u.cargo||"CARGO NÃO INFORMADO").trim().replace(/\s+/g," ").normalize("NFC");const chave=cargoOriginal.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleUpperCase("pt-BR");const cargo=chave==="TECNICO DE CAMPO"?"TÉCNICO DE CAMPO":cargoOriginal.toLocaleUpperCase("pt-BR");const atual=acc.get(chave);if(atual)atual[1]+=1;else acc.set(chave,[cargo,1]);return acc;},new Map<string,[string,number]>()).values()].sort((a,b)=>a[0].localeCompare(b[0],"pt-BR")):[];
   const entregasParaEditar:Array<{prestacaoId:number;atividadeIndex:number;competencia:string;colaborador:string;municipio:string;data:string;tipo:string;quantidade:number;daAgenda:boolean}>=[];
@@ -393,7 +394,10 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
     {aba==="planos"&&<div className="mt-6 grid gap-6 lg:grid-cols-2"><ModuloRecolhivel id="lista-planos" className="scroll-mt-5 rounded-2xl border bg-white p-5 shadow-sm lg:col-span-2" titulo="Planos de trabalho" memoria={`modulo-9`}><h2 className="text-lg font-bold">Planos de trabalho · {rotuloCompetencias}</h2><div className="mt-4 grid gap-4 lg:grid-cols-2">{planosPorAssociacao.map(grupo=><ModuloRecolhivel key={grupo.associacao} className="rounded-xl border border-emerald-100 bg-white p-4" titulo={grupo.associacao} memoria={`associacao-15-${grupo.associacao}`}><div className="mb-3 flex items-center justify-between gap-3 border-b pb-3"><h3 className="font-black text-emerald-900">{grupo.associacao}</h3><span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900">{grupo.registros.length} PLANO(S)</span></div><div className="space-y-2">{grupo.registros.map(p=>{const u=nomes.get(p.authUserId);return <div key={p.id} className="flex items-center justify-between rounded-lg border p-3"><div><p className="font-semibold">{u?.nomeCompleto||p.authUserId}</p><p className="text-sm font-bold text-emerald-800">COMPETÊNCIA · {p.competencia}</p><p className="text-sm text-slate-500">{u?.cargo} · {p.associacao}</p></div><a href={`/api/plano/pdf?admin_id=${p.id}`} className="font-bold text-blue-800">PDF</a></div>})}</div></ModuloRecolhivel>)}{!planos.length&&<p className="py-6 text-center text-slate-500 lg:col-span-2">Nenhum plano nas competências selecionadas.</p>}</div></ModuloRecolhivel><ModuloRecolhivel id="resumo-equipe" className="scroll-mt-5 rounded-2xl border bg-white p-5 shadow-sm" titulo="Usuários por cargo" memoria={`modulo-10`}><h2 className="text-lg font-bold">Usuários por cargo</h2><div className="mt-3 grid gap-2 sm:grid-cols-2">{cargos.map(([cargo,total])=><div key={cargo} className="flex justify-between rounded-lg bg-slate-50 px-3 py-2"><span>{cargo}</span><strong>{total}</strong></div>)}</div><h3 className="mt-6 font-bold text-amber-800">Documentos vencidos</h3><div className="mt-2 space-y-1 text-sm">{vencidos.map(u=><p key={u.id}>{u.nomeCompleto} · {u.documentoValidade}</p>)}{!vencidos.length&&<p className="text-slate-500">Nenhum documento vencido.</p>}</div></ModuloRecolhivel></div>}
     {aba==="usuarios"&&<ModuloRecolhivel className="mt-6 rounded-2xl border bg-white p-4 shadow-sm sm:p-5" titulo="Cadastro de usuários por cargo" memoria={`modulo-11`}><h2 className="text-lg font-bold">Cadastro de usuários por cargo</h2><p className="text-sm text-slate-600">Relação completa dos colaboradores cadastrados.</p><form className="mt-4 flex flex-col gap-2 rounded-xl bg-slate-50 p-3 sm:flex-row"><input type="hidden" name="aba" value="usuarios"/>{competenciasSelecionadas.map(valor=><input key={valor} type="hidden" name="competencias" value={valor}/>)}<input name="pesquisa" defaultValue={pesquisa} placeholder="PESQUISAR POR NOME, E-MAIL, CARGO, ASSOCIAÇÃO, MUNICÍPIO OU DOCUMENTO" className="h-11 flex-1 rounded-lg border bg-white px-4 text-sm"/><button className="h-11 rounded-lg bg-emerald-800 px-5 text-sm font-black text-white">PESQUISAR</button>{pesquisa&&<a href={`/admin?aba=usuarios&${queryCompetencias}`} className="inline-flex h-11 items-center justify-center rounded-lg border px-4 text-sm font-black text-slate-700">LIMPAR</a>}</form><div className="mt-3 flex flex-wrap items-center justify-between gap-3"><p className="text-sm font-bold text-emerald-800">{usuariosFiltrados.length} COLABORADOR(ES) ENCONTRADO(S)</p><div className="flex flex-wrap gap-2"><a href={`/api/admin/colaboradores/pdf?simplificado=1&pesquisa=${encodeURIComponent(pesquisa)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-emerald-800 px-4 py-2 text-sm font-black text-emerald-900"><Printer className="h-4 w-4"/>IMPRIMIR CADASTRO SIMPLIFICADO</a><a href={`/api/admin/colaboradores/pdf?basico=1&pesquisa=${encodeURIComponent(pesquisa)}`} target="_blank" rel="noopener noreferrer" className="inline-flex h-11 items-center gap-2 rounded-lg bg-emerald-800 px-4 text-sm font-black text-white"><Printer className="h-4 w-4"/>IMPRIMIR CADASTROS</a></div></div><div className="mt-4 max-w-full overflow-x-auto"><table className="w-max min-w-full table-auto text-left text-sm [&_th]:whitespace-nowrap [&_th]:px-4 [&_th]:py-3 [&_td]:whitespace-nowrap [&_td]:px-4 [&_td]:py-3 [&_td]:align-middle [&_th:last-child]:sticky [&_th:last-child]:right-0 [&_th:last-child]:z-10 [&_th:last-child]:bg-white [&_td:last-child]:sticky [&_td:last-child]:right-0 [&_td:last-child]:bg-white"><thead><tr className="border-b text-slate-500"><th className="py-2">Nome</th><th>E-mail</th><th>Cargo</th><th>Associações</th><th>Municípios atendidos</th><th>MEI/CNPJ</th><th>Nome empresarial</th><th>CFTA/CREA</th><th>Data de admissão</th><th>Data de saída</th><th>Validade do documento</th><th>Ações</th></tr></thead><tbody>{[...usuariosFiltrados].sort((a,b)=>a.cargo.localeCompare(b.cargo)||a.nomeCompleto.localeCompare(b.nomeCompleto)).map(u=>{let municipios:string[]=[];let associacoesUsuario:string[]=[];try{municipios=JSON.parse(u.municipiosAtendidosJson||"[]");}catch{}try{associacoesUsuario=JSON.parse(u.associacoesJson||"[]");}catch{}if(!associacoesUsuario.length&&u.associacao)associacoesUsuario=[u.associacao];return <tr key={u.id} className="border-b"><td className="py-3 font-semibold">{u.nomeCompleto}</td><td>{u.email}</td><td>{u.cargo}</td><td>{associacoesUsuario.join(", ")||"-"}</td><td>{municipios.join(", ")||"-"}</td><td>{u.mei||"-"}</td><td>{u.nomeEmpresarial||"-"}</td><td>{u.cftaCrea||"-"}</td><td className="font-bold text-emerald-800">{formatarData(u.dataAdmissao||"2026-03-17")}</td><td>{u.dataSaida?formatarData(u.dataSaida):"-"}</td><td className={u.documentoValidade<hoje?"font-bold text-red-700":""}>{u.documentoValidade}</td><td><ColaboradorAcoes item={{id:u.id,nomeCompleto:u.nomeCompleto,email:u.email,cargo:u.cargo,associacoes:associacoesUsuario,municipios,mei:u.mei||"",nomeEmpresarial:u.nomeEmpresarial||"",cftaCrea:u.cftaCrea||"",documentoValidade:u.documentoValidade,dataSaida:u.dataSaida||"",dataAdmissao:u.dataAdmissao||"2026-03-17"}}/></td></tr>})}{!usuariosFiltrados.length&&<tr><td colSpan={12} className="py-8 text-center font-bold text-slate-500">NENHUM COLABORADOR ENCONTRADO.</td></tr>}</tbody></table></div></ModuloRecolhivel>}
     {aba==="acessos"&&<><UsuariosAcesso usuarios={acessosDetalhados} associacoes={listaAssociacoes.filter(a=>a.ativo).map(a=>a.nome)} podeEditarSenhas={isAdminEmail(perfil.email)}/><div id="criar-administrador" className="scroll-mt-5"><SenhaAdmin associacoes={listaAssociacoes.filter(a=>a.ativo).map(a=>a.nome)}/></div></>}
-    {aba==="pendencias"&&<div className="mt-6"><PendentesUnificados prestacoesPendentes={pendentesPrestacao} notasPendentes={notasServicoPendentes} esperados={colaboradoresEsperados} associacoes={associacoesAtivas} associacaoSelecionada={params.associacaoPendencias} colaboradorSelecionado={params.colaboradorPendencias} situacaoSelecionada={params.situacaoPendencias} cadastroColaboradores={usuarios} pendenciasEmail={pendenciasEmail} queryCompetencias={queryCompetencias}/></div>}
+    {aba==="pendencias"&&<div className="mt-6"><PendentesUnificados prestacoesPendentes={pendentesPrestacao} notasPendentes={notasServicoPendentes} esperados={colaboradoresEsperados} associacoes={associacoesAtivas} associacaoSelecionada={params.associacaoPendencias} colaboradorSelecionado={params.colaboradorPendencias} situacaoSelecionada={params.situacaoPendencias} cadastroColaboradores={usuarios} pendenciasEmail={pendenciasEmail} queryCompetencias={queryCompetencias}
+      obterPrestacaoId={(u,mes)=>prestacoesPorCompetencia.get(chavePrestacaoPendencia(u.authUserId,mes,u.associacao))}
+      notasPorCompetencia={notasPorCompetencia}
+    /></div>}
   </div></main>;
 }
 
@@ -408,12 +412,37 @@ function PercentuaisDocumentos({itens}:{itens:PercentualDocumento[]}){
 }
 
 type SituacaoColaborador={id:number;nomeCompleto:string;cargo:string;associacao:string|null;email:string;competencia:string};
-function PendentesUnificados({prestacoesPendentes,notasPendentes,esperados,associacoes,associacaoSelecionada,colaboradorSelecionado,situacaoSelecionada,cadastroColaboradores,pendenciasEmail,queryCompetencias}:{prestacoesPendentes:SituacaoColaborador[];notasPendentes:SituacaoColaborador[];esperados:SituacaoColaborador[];associacoes:string[];associacaoSelecionada?:string;colaboradorSelecionado?:string;situacaoSelecionada?:string;cadastroColaboradores:Array<Pick<SituacaoColaborador,"id"|"nomeCompleto"|"email"> & {municipiosAtendidosJson:string|null}>;pendenciasEmail:PendenciaEmail[];queryCompetencias:string}){
+type ColaboradorEsperado = SituacaoColaborador & {authUserId:string};
+type LinkDocumentoPendencia = {href:string;nome:string};
+
+function CompetenciaDocumento({mes,falta,documentos,descricao}:{mes:string;falta:boolean;documentos:LinkDocumentoPendencia[];descricao:string}){
+ const classe=`rounded-md px-2 py-1 text-xs font-bold ${falta?"bg-red-100 text-red-950":"bg-emerald-100 text-emerald-900"}`;
+ const texto=`${mes} · ${falta?"PENDENTE":"EM DIA"}`;
+ if(falta || !documentos.length){
+  return <span className={classe} title={falta?undefined:"Sem arquivo identificado para este vínculo"}>{texto}</span>;
+ }
+ if(documentos.length===1){
+  return <a href={documentos[0].href} target="_blank" rel="noopener noreferrer" className={`${classe} underline underline-offset-2 hover:bg-emerald-200 focus-visible:outline-2 focus-visible:outline-offset-2`}
+    aria-label={`Abrir ${descricao}, ${mes}, em nova aba`} title={documentos[0].nome}>{texto}</a>;
+ }
+ return <details className="max-w-full">
+  <summary className={`${classe} cursor-pointer underline underline-offset-2 hover:bg-emerald-200 focus-visible:outline-2 focus-visible:outline-offset-2`} aria-label={`Ver ${documentos.length} arquivos de ${descricao}, ${mes}`}>
+   {texto} ({documentos.length})
+  </summary>
+  <ul className="mt-1 space-y-1 rounded-md border border-emerald-200 bg-white p-2">
+   {documentos.map(documento=><li key={documento.href}>
+    <a href={documento.href} target="_blank" rel="noopener noreferrer" className="block break-all text-xs font-bold text-emerald-900 underline hover:text-emerald-700">{documento.nome}</a>
+   </li>)}
+  </ul>
+ </details>;
+}
+
+function PendentesUnificados({prestacoesPendentes,notasPendentes,esperados,associacoes,associacaoSelecionada,colaboradorSelecionado,situacaoSelecionada,cadastroColaboradores,pendenciasEmail,queryCompetencias,obterPrestacaoId,notasPorCompetencia}:{prestacoesPendentes:SituacaoColaborador[];notasPendentes:SituacaoColaborador[];esperados:ColaboradorEsperado[];associacoes:string[];associacaoSelecionada?:string;colaboradorSelecionado?:string;situacaoSelecionada?:string;cadastroColaboradores:Array<Pick<SituacaoColaborador,"id"|"nomeCompleto"|"email"> & {municipiosAtendidosJson:string|null}>;pendenciasEmail:PendenciaEmail[];queryCompetencias:string;obterPrestacaoId:(u:ColaboradorEsperado,mes:string)=>number|undefined;notasPorCompetencia:ReadonlyMap<string,ArquivoNotaServico[]>}){
  const comparar=new Intl.Collator("pt-BR").compare;
  const chave=(u:SituacaoColaborador)=>`${normalizarNomeAssociacao(u.associacao)}|${u.id}`;
  const faltantesPrestacao=new Set(prestacoesPendentes.map(u=>`${chave(u)}|${u.competencia}`));
  const faltantesNotas=new Set(notasPendentes.map(u=>`${chave(u)}|${u.competencia}`));
- const grupos=new Map<string,SituacaoColaborador&{competencias:Set<string>}>();
+ const grupos=new Map<string,ColaboradorEsperado&{competencias:Set<string>}>();
  for(const u of esperados){const k=chave(u);const atual=grupos.get(k);if(atual)atual.competencias.add(u.competencia);else grupos.set(k,{...u,associacao:normalizarNomeAssociacao(u.associacao),competencias:new Set([u.competencia])});}
  const listaCompleta=[...grupos.values()].sort((a,b)=>comparar(a.associacao||"",b.associacao||"")||comparar(a.nomeCompleto,b.nomeCompleto));
  const nomesAssociacoes=[...new Set([...associacoes.map(normalizarNomeAssociacao),...listaCompleta.map(u=>u.associacao||"")])].sort(comparar);
@@ -487,7 +516,26 @@ function PendentesUnificados({prestacoesPendentes,notasPendentes,esperados,assoc
       <p className="mt-1 break-words text-slate-500">{u.cargo} · {u.email}</p>
       {pendente&&pendenciasEmail.length>0&&(emailPendente?<div className="mt-3"><div className="flex flex-wrap gap-2"><a href={emailPendente.gmailHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center justify-center rounded-lg bg-emerald-800 px-3 py-2 text-xs font-bold text-white" aria-label={`Escolher conta do Gmail para enviar as pendências de ${u.nomeCompleto}`}>ESCOLHER CONTA DO GMAIL</a><a href={emailPendente.href} className="inline-flex min-h-10 items-center justify-center rounded-lg border border-emerald-800 px-3 py-2 text-xs font-bold text-emerald-900" aria-label={`Abrir no aplicativo de e-mail as pendências de ${u.nomeCompleto}`}>APLICATIVO DE E-MAIL</a></div><p className="mt-1 text-xs text-slate-500">Escolha a conta do Gmail que fará o envio. O destinatário, o assunto e a mensagem com o nome do colaborador já estarão preenchidos.</p></div>:<p className="mt-2 text-xs font-bold text-amber-900">ATUALIZE O E-MAIL DO COLABORADOR PARA PREPARAR A MENSAGEM.</p>)}
       {!pendente&&<p className="mt-2 text-xs font-bold text-emerald-800">SEM PENDÊNCIAS NAS COMPETÊNCIAS SELECIONADAS.</p>}
-      <div className="mt-3 space-y-3">{[{titulo:"PRESTAÇÃO DE CONTAS",faltantes:faltantesPrestacao},{titulo:"NOTAS FISCAIS DE SERVIÇO",faltantes:faltantesNotas}].map(grupo=><section key={grupo.titulo} aria-label={grupo.titulo} className="border-t border-slate-200 pt-3"><h4 className="text-xs font-black text-slate-800">{grupo.titulo}</h4><div className="mt-2 flex flex-wrap gap-2">{meses.map(m=>{const falta=grupo.faltantes.has(`${chave(u)}|${m}`);return <span key={m} className={`rounded-md px-2 py-1 text-xs font-bold ${falta?"bg-red-100 text-red-950":"bg-emerald-100 text-emerald-900"}`}>{m} · {falta?"PENDENTE":"EM DIA"}</span>;})}</div></section>)}</div>
+      <div className="mt-3 space-y-3">
+       <section aria-label="PRESTAÇÃO DE CONTAS" className="border-t border-slate-200 pt-3">
+        <h4 className="text-xs font-black text-slate-800">PRESTAÇÃO DE CONTAS</h4>
+        <div className="mt-2 flex flex-wrap items-start gap-2">{meses.map(m=>{
+         const id=obterPrestacaoId(u,m);
+         return <CompetenciaDocumento key={m} mes={m} falta={faltantesPrestacao.has(`${chave(u)}|${m}`)}
+          descricao={`prestação de contas de ${u.nomeCompleto}`}
+          documentos={id===undefined?[]:[{href:`/api/prestacao/pdf?id=${id}&visualizar=1`,nome:"Prestação de contas"}]}/>;
+        })}</div>
+       </section>
+       <section aria-label="NOTAS FISCAIS DE SERVIÇO" className="border-t border-slate-200 pt-3">
+        <h4 className="text-xs font-black text-slate-800">NOTAS FISCAIS DE SERVIÇO</h4>
+        <div className="mt-2 flex flex-wrap items-start gap-2">{meses.map(m=>{
+         const notas=notasPorCompetencia.get(chaveArquivoNotaServico(associacao,u.id,m))??[];
+         return <CompetenciaDocumento key={m} mes={m} falta={faltantesNotas.has(`${chave(u)}|${m}`)}
+          descricao={`nota fiscal de serviço de ${u.nomeCompleto}`}
+          documentos={notas.map(nota=>({href:`/api/admin/documentos-associacao/arquivo?key=${encodeURIComponent(nota.key)}`,nome:nota.nome}))}/>;
+        })}</div>
+       </section>
+      </div>
      </article>;
     })}</div>}
    </ModuloRecolhivel>;
