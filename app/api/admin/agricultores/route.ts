@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { excluirAgricultor, gravarAgricultor, gruposAgricultores, listarAgricultores } from "@/db/agricultores";
 import { getAdminUser } from "@/lib/admin";
 import { chaveMunicipio } from "@/lib/associacoes-municipios";
@@ -73,4 +74,38 @@ export async function DELETE(request: Request) {
     return Response.json({ message: "O cadastro foi alterado ou já foi excluído. Atualize a página." }, { status: 409 });
   }
   return Response.json({ ok: true });
+}
+
+const loteCelulares = z.array(campos.extend({
+  celular: z.string().regex(/^\(\d{2}\) 9\d{4}-\d{4}$/),
+})).min(1).max(40);
+
+export async function PUT(request: Request) {
+  if (!await getAdminUser()) return Response.json({message:"Acesso restrito."}, {status:403});
+  const dados = loteCelulares.safeParse(await request.json().catch(() => null));
+  if (!dados.success) return Response.json({message:"Lote de celulares inválido."}, {status:400});
+  const chave = (r: {nome:string; associacao:string; municipio:string}) =>
+    JSON.stringify([r.nome, r.associacao, r.municipio].map(chaveMunicipio));
+  const registros = await listarAgricultores();
+  const indice = new Map<string, (typeof registros)[number] | null>();
+  for (const r of registros) {
+    const k = chave(r);
+    indice.set(k, indice.has(k) ? null : r);
+  }
+  const db = env.DB;
+  if (!db) return Response.json({message:"Banco indisponível."},{status:503});
+  const comandos = [];
+  let existentes = 0;
+  let pendentes = 0;
+  for (const linha of dados.data) {
+    const r = indice.get(chave(linha));
+    if (!r) { pendentes++; continue; }
+    if (r.celular.trim()) { existentes++; continue; }
+    comandos.push(r.revisao === 0
+      ? db.prepare("INSERT INTO cadastro_agricultores (id,nome,associacao,municipio,revisao,celular) VALUES (?,?,?,?,1,?) ON CONFLICT(id) DO NOTHING").bind(r.id,r.nome,r.associacao,r.municipio,linha.celular)
+      : db.prepare("UPDATE cadastro_agricultores SET celular=?, revisao=revisao+1 WHERE id=? AND revisao=? AND excluido=0 AND trim(celular)=''").bind(linha.celular,r.id,r.revisao));
+  }
+  const resultados = comandos.length ? await db.batch(comandos) : [];
+  const salvos = resultados.reduce((n,r) => n+r.meta.changes,0);
+  return Response.json({salvos,existentes,pendentes:pendentes+comandos.length-salvos});
 }
