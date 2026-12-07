@@ -216,6 +216,7 @@ function ImportarCelulares() {
   return <details className="rounded-lg border p-3"><summary className="cursor-pointer font-bold">Importar celulares do Excel</summary>
     <label className="mt-3 block">Cole as quatro colunas do Excel na ordem: nome, associação, município e celular.
       <textarea className="my-2 block w-full rounded border p-2" rows={4} value={texto} disabled={ocupado} onChange={e=>setTexto(e.target.value)} /></label>
+    <label className="mb-3 block">Ou selecione um arquivo separado por tabulações (.tsv)<input className="block" type="file" accept=".tsv,.txt" disabled={ocupado} onChange={async e=>{const arquivo=e.target.files?.[0]; if(arquivo) setTexto(await arquivo.text());}} /></label>
     <button type="button" className="rounded bg-emerald-800 px-4 py-2 font-bold text-white" disabled={ocupado || !texto.trim()} onClick={importar}>Preencher celulares em branco</button>
     <p role="status">{mensagem}</p></details>;
 }
