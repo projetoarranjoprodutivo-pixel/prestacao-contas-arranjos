@@ -114,6 +114,7 @@ export function CadastroAgricultores({ grupos, registros, associacaoInicial, mun
   }
 
   return <section className="space-y-4 rounded-xl border bg-white p-4">
+    <ImportarCelulares />
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 className="text-lg font-bold">Agricultores cadastrados</h2>
       <button type="button" disabled={ocupado} className={botao} onClick={() => abrir({
@@ -174,4 +175,47 @@ export function CadastroAgricultores({ grupos, registros, associacaoInicial, mun
         </table>
       </div>}
   </section>;
+}
+
+function ImportarCelulares() {
+  const [texto,setTexto] = useState("");
+  const [ocupado,setOcupado] = useState(false);
+  const [mensagem,setMensagem] = useState("");
+  const router = useRouter();
+  async function importar() {
+    setOcupado(true);
+    let salvos = 0, existentes = 0, pendentes = 0;
+    try {
+      const linhas = texto.trim().split(/\r?\n/);
+      const contatos = new Map<string,{nome:string;associacao:string;municipio:string;celular:string}>();
+      for (const [i,linha] of linhas.entries()) {
+        const partes = linha.split("\t").map(v => v.trim());
+        const [nome,associacao,municipio,telefone] = partes;
+        if (i === 0 && associacao?.toLowerCase() === "associação" && municipio?.toLowerCase() === "município") continue;
+        const numero = (telefone || "").replace(/[() -]/g,"");
+        if (partes.length !== 4 || !nome || !municipio || !associacao || !/^\d{2}9\d{8}$/.test(numero)) throw Error("Confira as quatro colunas e o celular na linha "+(i+1)+".");
+        const celular = numero.replace(/^(\d{2})(\d{5})(\d{4})$/,"($1) $2-$3");
+        const chave = JSON.stringify([nome,associacao,municipio].map(chaveMunicipio));
+        if (contatos.has(chave) && contatos.get(chave)?.celular !== celular) throw Error("Números divergentes na linha "+(i+1)+".");
+        contatos.set(chave,{nome,associacao,municipio,celular});
+      }
+      const itens = [...contatos.values()];
+      if (!itens.length) throw Error("Inclua pelo menos um contato.");
+      for (let i=0;i<itens.length;i+=40) {
+        setMensagem("Conferindo contatos: "+i+" de "+itens.length);
+        const resposta = await fetch("/api/admin/agricultores",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(itens.slice(i,i+40))});
+        if (!resposta.ok) throw Error("O portal interrompeu o lote. Você pode reenviar os mesmos contatos.");
+        const r = await resposta.json();
+        salvos += r.salvos; existentes += r.existentes; pendentes += r.pendentes;
+      }
+      setMensagem("Concluído. Preenchidos: "+salvos+". Já preenchidos: "+existentes+". Pendentes: "+pendentes+".");
+      router.refresh();
+    } catch (erro) { setMensagem((erro instanceof Error ? erro.message : "Falha na importação.")+" Preenchimentos confirmados nesta tentativa: "+salvos+"."); }
+    finally { setOcupado(false); }
+  }
+  return <details className="rounded-lg border p-3"><summary className="cursor-pointer font-bold">Importar celulares do Excel</summary>
+    <label className="mt-3 block">Cole as quatro colunas do Excel na ordem: nome, associação, município e celular.
+      <textarea className="my-2 block w-full rounded border p-2" rows={4} value={texto} disabled={ocupado} onChange={e=>setTexto(e.target.value)} /></label>
+    <button type="button" className="rounded bg-emerald-800 px-4 py-2 font-bold text-white" disabled={ocupado || !texto.trim()} onClick={importar}>Preencher celulares em branco</button>
+    <p role="status">{mensagem}</p></details>;
 }
