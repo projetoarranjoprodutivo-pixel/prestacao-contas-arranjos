@@ -8,7 +8,7 @@ export default function CompetenciasFiltro({aba,iniciais,disponiveis,associacaoP
   const anoInicial=(iniciais[0]||disponiveis[0]||String(new Date().getFullYear())).slice(0,4);
   const [ano,setAno]=useState(anoInicial);
   const [meses,setMeses]=useState(()=>new Set(iniciais.filter(item=>item.startsWith(`${anoInicial}-`)).map(item=>Number(item.slice(5,7)))));
-  const anos=useMemo(()=>[...new Set([anoInicial,...disponiveis.map(item=>item.slice(0,4))])].filter(item=>/^\d{4}$/.test(item)).sort().reverse(),[anoInicial,disponiveis]);
+  const anos=useMemo(()=>[...new Set([anoInicial,"2026","2027",...disponiveis.map(item=>item.slice(0,4))])].filter(item=>/^\d{4}$/.test(item)).sort().reverse(),[anoInicial,disponiveis]);
   const selecionadas=[...meses].sort((a,b)=>a-b).map(mes=>`${ano}-${String(mes).padStart(2,"0")}`);
   function alternarMes(mes:number){setMeses(atuais=>{const proximos=new Set(atuais);if(proximos.has(mes))proximos.delete(mes);else proximos.add(mes);return proximos;});}
   function alternarTodos(){setMeses(atuais=>atuais.size===12?new Set():new Set(MESES.map((_,indice)=>indice+1)));}
