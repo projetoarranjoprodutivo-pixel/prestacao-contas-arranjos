@@ -1,5 +1,5 @@
 import {inArray} from "drizzle-orm";
-import { ativoNaCompetencia } from "@/lib/vinculo-colaborador";
+import { ativoNaCompetencia, competenciasEncerradas } from "@/lib/vinculo-colaborador";
 import { getDb } from "@/db";
 import { colaboradores, documentosAssociacao, planosTrabalho, prestacoes } from "@/db/schema";
 import { getAdminUser } from "@/lib/admin";
@@ -12,8 +12,9 @@ export const runtime="edge";
 export async function GET(request:Request){
   if(!await getAdminUser())return new Response("ACESSO RESTRITO",{status:403});
   const url=new URL(request.url);const solicitado=url.searchParams.get("tipo");const tipo=solicitado==="prestacao"?"prestacao":solicitado==="notas-servico"?"notas-servico":"plano";
-  const competencias=url.searchParams.getAll("competencias").filter(c=>/^\d{4}-\d{2}$/.test(c));
-  if(!competencias.length)return new Response("INFORME AO MENOS UMA COMPETÊNCIA",{status:400});
+  const solicitadas=url.searchParams.getAll("competencias").filter(c=>/^\d{4}-\d{2}$/.test(c));
+  if(!solicitadas.length)return new Response("INFORME AO MENOS UMA COMPETÊNCIA",{status:400});
+  const competencias=competenciasEncerradas(solicitadas);
   const filtro=url.searchParams.get("associacao");
   const colaborador=url.searchParams.get("colaborador");
   if(colaborador&&!/^[1-9]\d*$/.test(colaborador))return new Response("COLABORADOR INVÁLIDO",{status:400});
