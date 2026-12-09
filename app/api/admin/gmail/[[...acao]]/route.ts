@@ -124,7 +124,8 @@ export async function GET(request: Request) {
   }
 
   if (url.pathname !== rota) return new Response("Página indisponível.", {status: 404});
-  const disponivel = Boolean(db && clientId && segredo);
+  const pendentes = [!db && "DB", !clientId && "GMAIL_CLIENT_ID", !segredo && "GMAIL_CLIENT_SECRET"].filter(Boolean);
+  const disponivel = pendentes.length === 0;
   const contas = db && disponivel ? await (async () => {
     await prepararBanco(db);
     const registros = await db.prepare("SELECT email FROM gmail_contas_remetentes WHERE usuario = ? ORDER BY email")
@@ -144,7 +145,7 @@ export async function GET(request: Request) {
     <h1>Contas remetentes</h1><p>Conta principal: <strong>${contaPrincipal}</strong></p>
     ${lista ? "<h2>Contas autorizadas</h2><ul>" + lista + "</ul>" : "<p>Nenhuma conta autorizada.</p>"}
     ${mensagem ? '<p role="status">' + mensagem + "</p>" : ""}
-    ${disponivel ? '<form method="post"><button>Incluir conta de e-mail</button></form>' : "<p>As credenciais OAuth do Google ainda não estão disponíveis no Worker.</p>"}
+    ${disponivel ? '<form method="post"><button>Incluir conta de e-mail</button></form>' : "<p>Configuração pendente no Worker: " + pendentes.join(", ") + ".</p>"}
     </main></html>`, {headers: {
     "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
