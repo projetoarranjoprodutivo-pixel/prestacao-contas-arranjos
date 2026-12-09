@@ -24,3 +24,13 @@ export function saidaJaOcorreu(dataSaida: string | null | undefined, agora = new
   }).format(agora);
   return dataSaida < hoje;
 }
+
+export function competenciasEncerradas(competencias: string[], agora = new Date()) {
+  const partes = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit",
+  }).formatToParts(agora);
+  const ano = partes.find(parte => parte.type === "year")?.value;
+  const mes = partes.find(parte => parte.type === "month")?.value;
+  const atual = [ano, mes].join("-");
+  return competencias.filter(competencia => /^\d{4}-(0[1-9]|1[0-2])$/.test(competencia) && competencia < atual);
+}
