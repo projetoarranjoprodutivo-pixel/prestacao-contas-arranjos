@@ -15,6 +15,7 @@ export function EnviarPendencias({ contas, destinatarios, comprovante, semEmail 
 }) {
   const [conta, setConta] = useState(contas.includes(principal) ? principal : contas[0] ?? "");
   const [resultados, setResultados] = useState<Record<number, Estado>>({});
+  const [motivos, setMotivos] = useState<Record<number, string>>({});
   const [enviando, setEnviando] = useState(false);
   const [mensagem, setMensagem] = useState("");
   const [confirmado, setConfirmado] = useState(false);
@@ -42,7 +43,7 @@ export function EnviarPendencias({ contas, destinatarios, comprovante, semEmail 
         }
         const dados = await resposta.json().catch(() => null);
         if (dados?.estado === "reconectar") {
-          setMensagem("Reconecte a conta remetente para continuar.");
+          setMensagem("Reconecte a conta remetente e marque “Enviar e-mail no seu nome” na autorização do Google.");
           return;
         }
         if (dados?.estado === "expirado") {
@@ -51,6 +52,11 @@ export function EnviarPendencias({ contas, destinatarios, comprovante, semEmail 
         }
         if (dados?.estado === "enviado" || dados?.estado === "falha" || dados?.estado === "incerto") {
           setResultados(atual => ({...atual, [indice]: dados.estado}));
+          setMotivos(atual => ({...atual, [indice]: dados.motivo ?? ""}));
+          if (dados.interromper) {
+            setMensagem(dados.motivo ?? "O Gmail interrompeu o envio. Confira a conta remetente.");
+            return;
+          }
         } else {
           setResultados(atual => ({...atual, [indice]: "incerto"}));
           setMensagem("O painel não confirmou o envio. Confira a pasta Enviados.");
@@ -80,7 +86,7 @@ export function EnviarPendencias({ contas, destinatarios, comprovante, semEmail 
       <p>{destinatarios.length} colaborador(es) com e-mail válido. {semEmail > 0 && `${semEmail} sem e-mail válido.`}</p>
       {!!destinatarios.length && <ul aria-label="Destinatários" className="max-h-64 overflow-auto divide-y rounded-lg border px-3">
         {destinatarios.map(({nome, destinatario}, indice) =>
-          <li key={indice} className="py-2 text-sm">{nome} · {destinatario}{resultados[indice] && ` · ${textos[resultados[indice]]}`}</li>)}
+          <li key={indice} className="py-2 text-sm">{nome} · {destinatario}{resultados[indice] && ` · ${textos[resultados[indice]]}`}{motivos[indice] && ` · ${motivos[indice]}`}</li>)}
       </ul>}
       <p role="status">{mensagem} {enviados > 0 && `${enviados} enviado(s).`}</p>
       {conta && restantes > 0 && <div className="grid gap-2">
