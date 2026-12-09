@@ -5,7 +5,7 @@ import BaixarPdf from "./baixar-pdf";
 import {emailDePendencias,type PendenciaEmail} from "@/lib/email-pendencias";
 import ModuloRecolhivel from "./modulo-recolhivel";
 import { normalizarNomeAssociacao } from "@/lib/nome-associacao";
-import { ativoNaCompetencia } from "@/lib/vinculo-colaborador";
+import { competenciasEncerradas, ativoNaCompetencia } from "@/lib/vinculo-colaborador";
 import {formatarQuantidade} from "@/lib/quantidade";
 import {formatarMoeda} from "@/lib/moeda";
 import ClassificarNota from "./classificar-nota";
@@ -84,6 +84,7 @@ const atalhosInternos:Record<string,Array<[string,string,string]>>={
 export default async function AdminPage({searchParams}:{searchParams:Promise<{competencia?:string;competencias?:string|string[];mudas?:string;aba?:string;associacaoDocumentos?:string;paginaDocumentos?:string;paginaPrestacoes?:string;associacaoPrestacoes?:string;colaboradorPrestacoes?:string;tipoDocumento?:string;associacaoPendencias?:string;colaboradorPendencias?:string;situacaoPendencias?:string;pesquisa?:string;pesquisaPdf?:string;pesquisaNota?:string;tipoNota?:string}>}){
   const perfil=await getChatGPTUser();const admin=perfil&&(isAdminEmail(perfil.email)||perfil.role==="admin")?perfil:null;const acessoAderes=perfil?.role==="aderes";if(!perfil||(!admin&&!acessoAderes))redirect("/");
   const params=await searchParams;const recebidas=Array.isArray(params.competencias)?params.competencias:params.competencias?[params.competencias]:[];const competenciasSelecionadas=[...new Set([...recebidas,...(params.competencia?[params.competencia]:[])])].filter(valor=>/^\d{4}-\d{2}$/.test(valor)).sort();if(!competenciasSelecionadas.length)competenciasSelecionadas.push(competenciaAtual());const competencia=competenciasSelecionadas[0];const rotuloCompetencias=competenciasSelecionadas.join(" · ");const queryCompetencias=competenciasSelecionadas.map(valor=>`competencias=${encodeURIComponent(valor)}`).join("&");const abasAderes = new Set(["documentos-associacoes", "oficios-anexos"]);
+  const mesesEncerrados = competenciasEncerradas(competenciasSelecionadas);
   const abasValidas = acessoAderes ? abasAderes : new Set(Object.keys(titulosAbas));
   const aba = params.aba && abasValidas.has(params.aba) ? params.aba : acessoAderes ? "documentos-associacoes" : "resumo";
   const menu = acessoAderes
@@ -188,7 +189,7 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
   const chavePrestacaoPendencia=(authUserId:string,mes:string,associacao:string|null)=>`${authUserId}|${mes}|${chaveAssociacaoPendencia(associacao)}`;
   const prestacoesPorCompetencia=new Map(aba==="resumo"||aba==="pendencias"?relatorios.map(p=>[chavePrestacaoPendencia(p.authUserId,p.competencia,p.associacao),p.id]):[]);
   const admitidoNaCompetencia=(usuario:typeof usuarios[number],competenciaPendente:string)=>ativoNaCompetencia(usuario,competenciaPendente);
-  const pendentesPrestacao=aba==="resumo"||aba==="pendencias"?competenciasSelecionadas.flatMap(competenciaPendente=>usuarios.filter(u=>admitidoNaCompetencia(u,competenciaPendente)).flatMap(u=>associacoesVinculadas(u).filter(associacao=>!prestacoesPorCompetencia.has(chavePrestacaoPendencia(u.authUserId,competenciaPendente,associacao))).map(associacao=>({...u,associacao,competencia:competenciaPendente})))):[];
+  const pendentesPrestacao=aba==="resumo"||aba==="pendencias"?mesesEncerrados.flatMap(competenciaPendente=>usuarios.filter(u=>admitidoNaCompetencia(u,competenciaPendente)).flatMap(u=>associacoesVinculadas(u).filter(associacao=>!prestacoesPorCompetencia.has(chavePrestacaoPendencia(u.authUserId,competenciaPendente,associacao))).map(associacao=>({...u,associacao,competencia:competenciaPendente})))):[];
   const colaboradorPendencias = aba === "pendencias"
     ? usuarios.find(usuario => String(usuario.id) === params.colaboradorPendencias)
     : undefined;
@@ -196,7 +197,7 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
   const associacaoPendencias = filtroAssociacaoPendencias && (
     listaAssociacoes.some(item => item.ativo && normalizarNomeAssociacao(item.nome) === filtroAssociacaoPendencias) ||
     usuarios.some(usuario => associacoesVinculadas(usuario).includes(filtroAssociacaoPendencias) &&
-      competenciasSelecionadas.some(mes => admitidoNaCompetencia(usuario, mes)))
+      mesesEncerrados.some(mes => admitidoNaCompetencia(usuario, mes)))
   ) ? filtroAssociacaoPendencias : undefined;
   const escopoPendencias = colaboradorPendencias || associacaoPendencias ? {
     associacoes: new Set(
@@ -215,7 +216,7 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
       const correspondentes = nomes.filter(item => escopoPendencias.associacoes.has(chaveAssociacaoNota(item.associacao)))
         .map(item => item.associacao);
       if (!correspondentes.length) {
-        return avaliarNotasServico(usuarios, [], competenciasSelecionadas, escopoPendencias);
+        return avaliarNotasServico(usuarios, [], mesesEncerrados, escopoPendencias);
       }
       filtro = inArray(documentosAssociacao.associacao, correspondentes);
     }
@@ -224,7 +225,7 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
       competencia: documentosAssociacao.competencia,
       notasFiscaisJson: documentosAssociacao.notasFiscaisJson,
     }).from(documentosAssociacao).where(filtro);
-    return avaliarNotasServico(usuarios, documentos, competenciasSelecionadas, escopoPendencias);
+    return avaliarNotasServico(usuarios, documentos, mesesEncerrados, escopoPendencias);
   })() : {pendentes:[],arquivosIdentificados:new Map<string,ArquivoNotaServico[]>()};
   const hoje=new Date().toISOString().slice(0,10);const vencidos=(aba==="resumo"||aba==="planos")?usuarios.filter(u=>ativoNaCompetencia(u,hoje.slice(0,7))&&u.documentoValidade<hoje):[];
   const cargos=aba==="planos"?[...usuarios.reduce((acc,u)=>{const cargoOriginal=(u.cargo||"CARGO NÃO INFORMADO").trim().replace(/\s+/g," ").normalize("NFC");const chave=cargoOriginal.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLocaleUpperCase("pt-BR");const cargo=chave==="TECNICO DE CAMPO"?"TÉCNICO DE CAMPO":cargoOriginal.toLocaleUpperCase("pt-BR");const atual=acc.get(chave);if(atual)atual[1]+=1;else acc.set(chave,[cargo,1]);return acc;},new Map<string,[string,number]>()).values()].sort((a,b)=>a[0].localeCompare(b[0],"pt-BR")):[];
@@ -260,7 +261,7 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
   const totalMudas=resumoMudas.reduce((total,item)=>total+item.dados.quantidade,0);
   const associacoesAtivas=listaAssociacoes.filter(a=>a.ativo).sort((a,b)=>a.nome.localeCompare(b.nome)).map(a=>a.nome);
   const pendenciasEmail:PendenciaEmail[]=[...pendentesPrestacao.map(u=>({colaboradorId:u.id,associacao:normalizarNomeAssociacao(u.associacao||""),competencia:u.competencia,tipo:"prestacao" as const})),...notasServicoPendentes.map(u=>({colaboradorId:u.id,associacao:normalizarNomeAssociacao(u.associacao||""),competencia:u.competencia,tipo:"nota" as const}))];
-  const colaboradoresEsperados=aba==="pendencias"?competenciasSelecionadas.flatMap(competenciaPendente=>usuarios.filter(u=>admitidoNaCompetencia(u,competenciaPendente)).flatMap(u=>associacoesVinculadas(u).map(associacao=>({...u,associacao,competencia:competenciaPendente})))):[];
+  const colaboradoresEsperados=aba==="pendencias"?mesesEncerrados.flatMap(competenciaPendente=>usuarios.filter(u=>admitidoNaCompetencia(u,competenciaPendente)).flatMap(u=>associacoesVinculadas(u).map(associacao=>({...u,associacao,competencia:competenciaPendente})))):[];
   const associacaoDocumentos=associacoesAtivas.includes(String(params.associacaoDocumentos||""))?String(params.associacaoDocumentos):"";
   const documentosFiltrados=documentosDasAssociacoes.filter(item=>competenciasSelecionadas.includes(item.competencia)&&(!associacaoDocumentos||item.associacao===associacaoDocumentos));
   const resumoDocumentos=[...documentosFiltrados.reduce((mapa,item)=>{const extratos=arquivosAssociacao(item.extratosJson);const notas=arquivosAssociacao(item.notasFiscaisJson);const atual=mapa.get(item.associacao)||{associacao:item.associacao,competencias:new Set<string>(),extratos:[] as ArquivoAssociacao[],notas:[] as ArquivoAssociacao[],atualizadoEm:""};atual.competencias.add(item.competencia);atual.extratos.push(...extratos.filter(a=>!a.key||!atual.extratos.some(e=>e.key===a.key)));atual.notas.push(...notas.map(nota=>({...nota,documentoId:item.id,competenciaEnvio:item.competencia})));if(item.atualizadoEm>atual.atualizadoEm)atual.atualizadoEm=item.atualizadoEm;mapa.set(item.associacao,atual);return mapa;},new Map<string,{associacao:string;competencias:Set<string>;extratos:ArquivoAssociacao[];notas:ArquivoAssociacao[];atualizadoEm:string}>()).values()].sort((a,b)=>a.associacao.localeCompare(b.associacao,"pt-BR"));
@@ -305,17 +306,17 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
   const chaveAssociacaoPercentual=(valor:string)=>{const chave=normalizarNomeAssociacao(valor).normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Z0-9]/gi,"").toUpperCase();return chave==="APROVIPA"?"APPROVIPA":chave;};
   const associacoesDoUsuario=associacoesVinculadas;
   const prestacoesPorVinculo=new Set(aba==="documentos-associacoes"?relatorios.map(item=>`${item.authUserId}|${item.competencia}|${chaveAssociacaoPercentual(item.associacao)}`):[]);
-  const pendenciasServicoPercentual=aba==="documentos-associacoes"?listarNotasServicoPendentes(associacaoDocumentos?usuarios.filter(usuario=>associacoesDoUsuario(usuario).some(nome=>chaveAssociacaoPercentual(nome)===chaveAssociacaoPercentual(associacaoDocumentos))):usuarios,documentosDasAssociacoes,competenciasSelecionadas):[];
+  const pendenciasServicoPercentual=aba==="documentos-associacoes"?listarNotasServicoPendentes(associacaoDocumentos?usuarios.filter(usuario=>associacoesDoUsuario(usuario).some(nome=>chaveAssociacaoPercentual(nome)===chaveAssociacaoPercentual(associacaoDocumentos))):usuarios,documentosDasAssociacoes,mesesEncerrados):[];
   const percentuaisDocumentos=(aba!=="documentos-associacoes"?[]:associacaoDocumentos?[associacaoDocumentos]:associacoesAtivas).map(associacao=>{
     const chave=chaveAssociacaoPercentual(associacao);
     const registros=documentosDasAssociacoes.filter(item=>chaveAssociacaoPercentual(item.associacao)===chave&&competenciasSelecionadas.includes(item.competencia));
     const competenciasComExtrato=new Set(registros.filter(item=>arquivosAssociacao(item.extratosJson).length>0).map(item=>item.competencia));
-    const extratosPrevistos=competenciasSelecionadas.length;const extratosFaltantes=competenciasSelecionadas.filter(item=>!competenciasComExtrato.has(item)).length;
+    const extratosPrevistos=mesesEncerrados.length;const extratosFaltantes=mesesEncerrados.filter(item=>!competenciasComExtrato.has(item)).length;
     const vinculados=usuarios.filter(usuario=>associacoesDoUsuario(usuario).some(nome=>chaveAssociacaoPercentual(nome)===chave));
     const servicosFaltantes=pendenciasServicoPercentual.filter(item=>chaveAssociacaoPercentual(item.associacao)===chave).length;
-    const servicosPrevistos=competenciasSelecionadas.reduce((total,competenciaItem)=>total+vinculados.filter(usuario=>ativoNaCompetencia(usuario,competenciaItem)).length,0);
+    const servicosPrevistos=mesesEncerrados.reduce((total,competenciaItem)=>total+vinculados.filter(usuario=>ativoNaCompetencia(usuario,competenciaItem)).length,0);
     const prestacoesPrevistas=servicosPrevistos;
-    const prestacoesFaltantes=competenciasSelecionadas.reduce((total,competenciaItem)=>{
+    const prestacoesFaltantes=mesesEncerrados.reduce((total,competenciaItem)=>{
       const ativos=vinculados.filter(usuario=>ativoNaCompetencia(usuario,competenciaItem));
       return total+ativos.filter(usuario=>!prestacoesPorVinculo.has(`${usuario.authUserId}|${competenciaItem}|${chave}`)).length;
     },0);
@@ -324,7 +325,7 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
     return {associacao,extratosPrevistos,extratosFaltantes,extratosPercentual:percentual(extratosFaltantes,extratosPrevistos),servicosPrevistos,servicosFaltantes,servicosPercentual:percentual(servicosFaltantes,servicosPrevistos),prestacoesPrevistas,prestacoesFaltantes,prestacoesPercentual:percentual(prestacoesFaltantes,prestacoesPrevistas),totalPrevisto,totalFaltante,totalPercentual:percentual(totalFaltante,totalPrevisto)};
   });
   const competenciasDisponiveis=[...new Set([...competenciasPlanos.map(p=>p.competencia),...competenciasPrestacoes.map(p=>p.competencia),...competenciasDocumentos.map(d=>d.competencia)])].filter(c=>/^\d{4}-\d{2}$/.test(c)).sort().reverse();
-  const totalNotasServicoPendentes=aba==="resumo"?listarNotasServicoPendentes(usuarios,notasParaResumo,competenciasSelecionadas).length:0;
+  const totalNotasServicoPendentes=aba==="resumo"?listarNotasServicoPendentes(usuarios,notasParaResumo,mesesEncerrados).length:0;
   const indicadores=[
     {rotulo:"Usuários",valor:usuarios.length,Icon:Users},
     {rotulo:"Prestações",valor:aba==="prestacoes"?totalPrestacoesDoPeriodo:relatorios.length,Icon:FileCheck2},
