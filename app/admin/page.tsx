@@ -35,7 +35,12 @@ import { chaveMunicipio, mapaAssociacoesPorMunicipio } from "@/lib/associacoes-m
 export const dynamic="force-dynamic";
 // CENTRAL DE PDFS - PUBLICAÇÃO 24/09/2026
 
-function competenciaAtual(){const d=new Date();return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,"0")}`;}
+function competenciaAtual(agora = new Date()) {
+  const partes = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit",
+  }).formatToParts(agora);
+  return [partes.find(parte => parte.type === "year")?.value, partes.find(parte => parte.type === "month")?.value].join("-");
+}
 function formatarData(data:string){const partes=data.split("-");return partes.length===3?`${partes[2]}/${partes[1]}/${partes[0]}`:data;}
 type ArquivoAssociacao={documentoId?:number;vinculoPrestacao?:VinculoNotaServico;competenciaEnvio?:string;competenciaInicio?:string;competenciaFim?:string;prestador?:string;cnpjPrestador?:string;competencia?:string;aviso?:string;categoriaNota?:string;numeroNota?:string;key?:string;nome?:string;tipo?:string;descricao?:string;quantidade?:string;valor?:string;dataEmissao?:string};
 function grupoNota(arquivo:ArquivoAssociacao){const categoria=categoriaDaNota(arquivo);return categoria==="mudas"?"COMPRA DE MUDAS":categoria==="servico"?"SERVIÇO":"OUTRAS NOTAS / NÃO IDENTIFICADAS";}
@@ -83,7 +88,14 @@ const atalhosInternos:Record<string,Array<[string,string,string]>>={
 
 export default async function AdminPage({searchParams}:{searchParams:Promise<{competencia?:string;competencias?:string|string[];mudas?:string;aba?:string;associacaoDocumentos?:string;paginaDocumentos?:string;paginaPrestacoes?:string;associacaoPrestacoes?:string;colaboradorPrestacoes?:string;tipoDocumento?:string;associacaoPendencias?:string;colaboradorPendencias?:string;situacaoPendencias?:string;pesquisa?:string;pesquisaPdf?:string;pesquisaNota?:string;tipoNota?:string}>}){
   const perfil=await getChatGPTUser();const admin=perfil&&(isAdminEmail(perfil.email)||perfil.role==="admin")?perfil:null;const acessoAderes=perfil?.role==="aderes";if(!perfil||(!admin&&!acessoAderes))redirect("/");
-  const params=await searchParams;const recebidas=Array.isArray(params.competencias)?params.competencias:params.competencias?[params.competencias]:[];const competenciasSelecionadas=[...new Set([...recebidas,...(params.competencia?[params.competencia]:[])])].filter(valor=>/^\d{4}-\d{2}$/.test(valor)).sort();if(!competenciasSelecionadas.length)competenciasSelecionadas.push(competenciaAtual());const competencia=competenciasSelecionadas[0];const rotuloCompetencias=competenciasSelecionadas.join(" · ");const queryCompetencias=competenciasSelecionadas.map(valor=>`competencias=${encodeURIComponent(valor)}`).join("&");const abasAderes = new Set(["documentos-associacoes", "oficios-anexos"]);
+  const params=await searchParams;const recebidas=Array.isArray(params.competencias)?params.competencias:params.competencias?[params.competencias]:[];const competenciasSelecionadas=[...new Set([...recebidas,...(params.competencia?[params.competencia]:[])])].filter(valor=>/^\d{4}-\d{2}$/.test(valor)).sort();
+  const atual = competenciaAtual();
+  const competencia = competenciasSelecionadas[0] ?? atual;
+  if (!competenciasSelecionadas.length) {
+    const ano = atual.slice(0, 4);
+    for (let mes = 1; mes <= 12; mes++) competenciasSelecionadas.push(`${ano}-${String(mes).padStart(2, "0")}`);
+  }
+  const rotuloCompetencias=competenciasSelecionadas.join(" · ");const queryCompetencias=competenciasSelecionadas.map(valor=>`competencias=${encodeURIComponent(valor)}`).join("&");const abasAderes = new Set(["documentos-associacoes", "oficios-anexos"]);
   const mesesEncerrados = competenciasEncerradas(competenciasSelecionadas);
   const abasValidas = acessoAderes ? abasAderes : new Set(Object.keys(titulosAbas));
   const aba = params.aba && abasValidas.has(params.aba) ? params.aba : acessoAderes ? "documentos-associacoes" : "resumo";
