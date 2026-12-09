@@ -6,6 +6,9 @@
   "compatibility_flags": ["nodejs_compat"],
   "no_bundle": true,
   "keep_vars": true,
+  "vars": {
+    "GMAIL_CLIENT_ID": "1027165875326-h0qd2c2l7snvinqmr9b8b4obu8oplvg6.apps.googleusercontent.com"
+  },
   "rules": [
     {
       "type": "ESModule",
