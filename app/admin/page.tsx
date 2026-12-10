@@ -745,7 +745,7 @@ async function Imprensa({associacoes, entregas, totalMudas}: {
    <h2 className="text-xl font-black text-emerald-950">Arranjos Produtivos — Semeando Desenvolvimento com Sustentabilidade</h2>
    <p className="mt-2 text-sm text-slate-700">O projeto atende agricultores familiares do Espírito Santo por meio de assistência técnica, mobilização, capacitações e entrega de mudas. A execução envolve associações e cooperativas locais.</p>
    <dl className="mt-4 grid gap-3 sm:grid-cols-3">
-    {[[municipios.size,"Municípios vinculados"],[parceiros.length,"Associações e cooperativas ativas"],[totalMudas,"Mudas com entrega registrada"]].map(([valor,rotulo])=><div key={rotulo} className="rounded-xl bg-emerald-50 p-4"><dt className="text-sm font-bold text-emerald-950">{rotulo}</dt><dd className="mt-1 text-2xl font-black">{numero.format(Number(valor))}</dd></div>)}
+    {[[municipios.size,"Municípios vinculados"],[parceiros.length,"Associações Ativas"],[totalMudas,"Mudas com entrega registrada"]].map(([valor,rotulo])=><div key={rotulo} className="rounded-xl bg-emerald-50 p-4"><dt className="text-sm font-bold text-emerald-950">{rotulo}</dt><dd className="mt-1 text-2xl font-black">{numero.format(Number(valor))}</dd></div>)}
    </dl>
    <details className="mt-5 border-t pt-4">
     <summary className="cursor-pointer font-bold text-emerald-900">Associações e municípios vinculados</summary>
