@@ -68,7 +68,7 @@ const gruposNavegacao=[
   {titulo:"CADASTROS E ACESSOS",itens:[["associacoes","ASSOCIAÇÕES"],["usuarios","COLABORADORES"],["agricultores","CADASTRO DE AGRICULTORES"],["acessos","USUÁRIOS E SENHAS"]]},
 ] as const;
 const titulosAbas:Record<string,{titulo:string;descricao:string}>={
-  "agenda-comunicacao":{titulo:"AGENDA DE ENTREGAS",descricao:"PROGRAMAÇÃO DE ENTREGAS PARA A EQUIPE DE COMUNICAÇÃO."},
+  "agenda-comunicacao":{titulo:"AGENDA DE ENTREGAS",descricao:"PROGRAMAÇÃO DE ENTREGAS CONFIRMADAS."},
   imprensa:{titulo:"IMPRENSA",descricao:"INFORMAÇÕES DO PROJETO PARA VEÍCULOS DE COMUNICAÇÃO."},
   resumo:{titulo:"RESUMO E ENTREGAS DE MUDAS",descricao:"VISÃO GERAL DAS ENTREGAS, USUÁRIOS E DOCUMENTOS."},
   pendencias:{titulo:"PENDÊNCIAS",descricao:"ACOMPANHE O QUE AINDA PRECISA SER ENTREGUE."},
@@ -775,14 +775,14 @@ async function Imprensa({associacoes, entregas, totalMudas}: {
 
 
 async function AgendaComunicacao() {
- const agenda = await carregarAgenda().then(itens => ordenarAgenda(mesclarAgenda(itens), "previsao"), () => null);
+ const agenda = await carregarAgenda().then(itens => ordenarAgenda(mesclarAgenda(itens).filter(item => item.status === "confirmada"), "previsao"), () => null);
  const situacoes = {
   "sem-data": "Sem data", programada: "Programada", confirmada: "Confirmada",
   concluida: "Concluída", cancelada: "Cancelada",
  };
  return <section aria-label="Programação de entregas" className="mt-6 rounded-2xl border bg-white p-4 shadow-sm sm:p-5">
   {agenda === null ? <p role="status" className="text-sm text-amber-900">Não foi possível carregar a agenda. Atualize a página para tentar novamente.</p> :
-   !agenda.length ? <p className="text-sm text-slate-600">Nenhuma entrega na agenda.</p> :
+   !agenda.length ? <p className="text-sm text-slate-600">Nenhuma entrega confirmada na agenda.</p> :
    <div className="overflow-x-auto">
     <table className="w-full min-w-[620px] text-left text-sm">
      <thead><tr className="border-b bg-emerald-50 text-emerald-950">
