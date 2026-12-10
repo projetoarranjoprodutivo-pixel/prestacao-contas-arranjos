@@ -624,13 +624,94 @@ function lerReportagensImprensa(xml: string) {
  return reportagens;
 }
 
+const reportagensDeReferencia: ReportagemImprensa[] = [
+ {
+  "titulo": "Projeto Arranjos Produtivos será ampliado aos 78 municípios do Espírito Santo em 2027",
+  "veiculo": "Conexão Safra",
+  "url": "https://news.google.com/rss/articles/CBMizAFBVV95cUxPRk9tOFVLV1BuakZleWNZQnpmeHNXSEVYU0JRUnZoNl9JMy1uOEpCWU45OE1LTXduemRlZ2hIM2hVakdTS3o3Vk1kMzVfaWY1d1pJcmN3ajlmWDRzazFUbm9YdlhkZmJKYzJ2c3oxU01qVDNyRzdtQmNONVI2ZC14OEtSOW1ETEdYRXY4VTJoRFU5SVRndVZxaC1HXzFaSHpRYW42enVjX2JnSE5DaUszdUdmNEItdVV4OTNqNkY3eGNRM0NZZlhuWFlsOUw?oc=5",
+  "data": 1783580400000
+ },
+ {
+  "titulo": "Ibitirama entrega cerca de 40 mil mudas de café arábica pelo projeto Arranjos Produtivos",
+  "veiculo": "A Notícia do Caparaó",
+  "url": "https://news.google.com/rss/articles/CBMiygFBVV95cUxQN3Bob2dEYlRDMUN6d2tXZVFmQ01pQWZlOVE2SzVQTlNfdnRlcXhaUi01TlhuREJ5Nld1SzBqeVYyYUUwdHQweXJnSklDbTc2THV3RUwyVk43by1QRE1teHZDSl9pZHdRZEVNZTM4ZTh6YUFZcEpxdTJkNVlnbVBBTkl1c3dOajRaaHFVTDM1R001SUk4a3ZTRGppaE1tQkU2MFFfcV9Damk1blVqZzVXY3NjMnRJUS04VXhrOGoxbVNVb3cyV2pLeWhB?oc=5",
+  "data": 1796409291000
+ },
+ {
+  "titulo": "Governo e Assembleia anunciam parceria para ampliar projeto de apoio à agricultura familiar no ES",
+  "veiculo": "ES Hoje",
+  "url": "https://news.google.com/rss/articles/CBMi0wFBVV95cUxNcl9mdlBaUG81bVNPUjVuUGJjNUFyZ1V1VVkzNFlVTGwtc0lxQ0wtVkF2TmVaU3ZVQkNJLVMyOFVQOG9IeE5pR29ib0lFRW5fY1BUR0FlV2NVTkk4cklhMjJMNnhQUHItZFFRQWVhYnNmbThzMXA3UzZ5Q2FpSG5UeloxbkRHajNTOHM5MWFWaXhHTExoUXg2MXpkQWpTNXdkVGpFa3BKN1RSOFJJTURwUHdzaGlUZXFaZ3NmWHhXNXVhU3ZUSm1Ga01HQkNvYzRuNTRB?oc=5",
+  "data": 1783580400000
+ },
+ {
+  "titulo": "Pancas recebe Arranjos Produtivos e escolhe culturas de abacaxi e citros",
+  "veiculo": "ES1",
+  "url": "https://news.google.com/rss/articles/CBMilwFBVV95cUxOd2lpR0JjWDgwU3lvWVIzRVZsWTVsWjBWZm16LW1lcWQwZkM4M2dQelQ5QkNGYVlMSkJweVBqOFpabEhuTXdlcHF1N3N6VmprLXpRNE9HUGFOamJfVGgwWFk3clJULUNaN25MLVlNUUk2OUtlVm5BNXBYYzlUNHZvOHJyMjJmcFYxSVpoQ3FYQkhIU1BaYTNr?oc=5",
+  "data": 1773903600000
+ },
+ {
+  "titulo": "Cacau no ES: doação de mudas projeta avanço do setor; entenda",
+  "veiculo": "ES Brasil",
+  "url": "https://news.google.com/rss/articles/CBMiggFBVV95cUxPQU1vRGVLTEZPOVpZUUJKd1I3Sm53a3ZzaTBmQjJlb0h5dEQtd1AyRUJCdVgteUprQWU2Wnk1T3ZrOGNLWVVGN2E2dEVtbEc3U1E1NFNzUmlzal9fZFNZNkxEZkJkWkZJVlB4MzI1MW1ybC1NS3VpSW1nTFBhTGtPb0NR?oc=5",
+  "data": 1779346800000
+ },
+ {
+  "titulo": "Arranjos Produtivos: quando o Legislativo chega ao campo e gera desenvolvimento",
+  "veiculo": "Conexão Safra",
+  "url": "https://news.google.com/rss/articles/CBMixAFBVV95cUxNNWRXbnRJcEZQQ2NwUklsOUxRQ3dUWHpZYXR4ZWlnUnNCLWcxV1Bsc2VZS3ZFdWlvckE2Z3NKUmFSSzZJMHJQdGdfUVRiWVl1bVNPRlFXRnh5WXYxdll0NDRBTDZVcnFIeUppNHQ2eVAtWnViZy1aYlFrOE04VWpfckc5TU5Tdy1JTGlfWkt2WmpIZTNlSHVJREZ5SDd1TE9DYnBjM3o3YXcxUnNhaG42d3JBbXo0MjA0QXBXNjZLdVRZU19E?oc=5",
+  "data": 1773990000000
+ },
+ {
+  "titulo": "Projeto Arranjos Produtivos realiza entrega de mudas de frutas em Nova Venécia",
+  "veiculo": "Prefeitura de Nova Venécia",
+  "url": "https://news.google.com/rss/articles/CBMiswFBVV95cUxOT3FvSDJDYk5MMnVwQjZoU1BGOW5rVGRTa1h6ZmdKN2pLUmowTGVNRHNXdThhU3hMaHhWelpqSTBZMmJJR3NkaWUzYjdlTm1qb1F6eEdoVldDY1lZSXdVWk5iQlZ5aHZOR2dlVmtzSG5Lc3BSQUZRRzJDUTk1R1NfejFaZTk3RDFYX1VTVjJ3ZVp5Tm8wWkJUZDNYVlY3bndlUEEwRGtTZnlyMHkxbUx3TVhuMA?oc=5",
+  "data": 1761289200000
+ },
+ {
+  "titulo": "Projeto incentiva cultivo de cacau e entrega quase 3 mil mudas a produtores em Conceição do Castelo (ES)",
+  "veiculo": "Mercado do Cacau",
+  "url": "https://news.google.com/rss/articles/CBMizgFBVV95cUxOMDlGRm1SZkN4dmQ2QXhxaW9fX0pDQmRZYXRHY1FJcW1WMklYVGQyVWF4cDlCU2oxcEg3el8tQk1lMm82THF4UGFjN2pXdWdwQzBBUkp0NmpnaDVZWHk0QUxRb0pmeG1FX2hXSXNpRXlEZnFFMWFNNUdOcmFNNU5mWERoY3ZoanRobmI5YVJmZGhPNUFEdXRwenBQSFF1dGg2QjVnNDY4VW4wUjU1OVY3eGRRM2Z2LUx1UlFlMEZ4S2huc1F2djlkZ2JiSkdPQQ?oc=5",
+  "data": 1772852698000
+ },
+ {
+  "titulo": "Assembleia entrega 6,2 mil mudas de cacau em Alto Rio Novo",
+  "veiculo": "es1.com.br",
+  "url": "https://news.google.com/rss/articles/CBMigwFBVV95cUxPRlI5bXRaSDFOalIzVXFSWjN4S2NxVzllSmVYTkdlaEg3WFhIdjRxZFduS0dfTGcxN3JHdTBhRDRQcVFESmF3QjVpRFlYVGJBMWE3ZWliUmVMb2trekU0NWxXZ21OaUpnUmJ5V0R0WWN2X041OTBZSEF0R1daZkdhMEFHYw?oc=5",
+  "data": 1779260400000
+ },
+ {
+  "titulo": "Projeto Arranjos Produtivos já entregou mais de 1 milhão de mudas para agricultores capixabas",
+  "veiculo": "A Gazeta",
+  "url": "https://news.google.com/rss/articles/CBMi2wFBVV95cUxPQkRFX0kyeUVEY1dyRGNKZkEzalJwcU0yaGVzNXZjSkg2eUV6MWdGR2dqRnBrQmRENERhQ2VJWDF5Z1dWWFcyWFBiazRHNkx2NElFLTViLU9MQ0VRTU5ORGt1MjZmREFUV1FzYkhVXzVhWFc1MFB1bmtId3pYYnpVaUtwZ1lfTENVcHc0b2pqSWxxcjhud0h6clJUSWF5bDA2Wk4wMXN1WF9BMUQ3Ui03N1BheDVZMUIwbXdIV2xyQVlJNVlXbTAwTkdxZlZHaFBOOVh5Y1FtN3BRaXM?oc=5",
+  "data": 1757919600000
+ },
+ {
+  "titulo": "CAPARAÓ: Arranjos Produtivos chega a Anchieta e Alegre/ES",
+  "veiculo": "Jornal Espírito Santo Notícias",
+  "url": "https://news.google.com/rss/articles/CBMimgFBVV95cUxNZlVlWXpOTkdWMU04NmNZYldnQjlVdVBNOHV5U0xPREQtaExDQndGeVVYZzNXYU50eGxmMVpaS1FuN25RVTMtaDVlUnoyNjd1LUVKNEd0Z2U3OUFNXzBvRXZHVTdPSDl2S1oycjhnYTBOb1g4eF9naEpvR0ptSkpETzJ2elViOFJETzNqRmlPcFBUaEVpVEppUFBB?oc=5",
+  "data": 1713510000000
+ },
+ {
+  "titulo": "Projeto Arranjos Produtivos apoia agroindústrias familiares em Itapemirim e outros municípios",
+  "veiculo": "Jornal do ES",
+  "url": "https://news.google.com/rss/articles/CBMivAFBVV95cUxPdV9pQnI4TVhGZDVpV2hDRE5BQ0RvUjIzMWI2NzdPTlZoYXZ5b0tMUG5YWWhoQ21zMkdpQldQdlU0NVFmY1Z4czZBS0M5VjlmRTBjOFVwc1ZXazJSaW05OWZLaC1hZUVxNlZ4TjlHZ0VGcUhER1AyT3dxRXlQTVEwT1B6ckFNTnV3RUNVWnpEa09xMDlla2lIUmpFa2htR0RsRzJJNVFfM2ZzREZoMzhyRUIzZzlVTUp3YTI4Zw?oc=5",
+  "data": 1754895600000
+ }
+];
+
 async function buscarReportagensImprensa() {
  const consultas = ['"Arranjos Produtivos" "Espírito Santo"', '"Semeando Desenvolvimento com Sustentabilidade"'];
  const resultados = await Promise.allSettled(consultas.map(async q => {
   const params = new URLSearchParams({q, hl:"pt-BR", gl:"BR", ceid:"BR:pt-419"});
-  const resposta = await fetch("https://news.google.com/rss/search?" + params, {cache:"no-store", signal:AbortSignal.timeout(6500)});
-  if (!resposta.ok) throw new Error("Feed indisponível");
-  return lerReportagensImprensa(await resposta.text());
+  const controle = new AbortController();
+  const prazo = setTimeout(() => controle.abort(), 10_000);
+  try {
+   const resposta = await fetch("https://news.google.com/rss/search?" + params, {signal:controle.signal});
+   if (!resposta.ok) throw new Error("Feed indisponível");
+   return lerReportagensImprensa(await resposta.text());
+  } finally {
+   clearTimeout(prazo);
+  }
  }));
  const unicas = new Map<string, ReportagemImprensa>();
  for (const resultado of resultados) {
@@ -640,7 +721,9 @@ async function buscarReportagensImprensa() {
    if (!unicas.has(chave)) unicas.set(chave, reportagem);
   }
  }
- return {reportagens:[...unicas.values()].sort((a,b)=>(b.data ?? 0)-(a.data ?? 0)).slice(0,30), falhas:resultados.filter(r=>r.status==="rejected").length};
+ const usandoReferencia = !unicas.size && resultados.every(r=>r.status==="rejected");
+ if (usandoReferencia) return {reportagens:reportagensDeReferencia, falhas:resultados.length, usandoReferencia};
+ return {usandoReferencia, reportagens:[...unicas.values()].sort((a,b)=>(b.data ?? 0)-(a.data ?? 0)).slice(0,30), falhas:resultados.filter(r=>r.status==="rejected").length};
 }
 
 async function Imprensa({associacoes, entregas, totalMudas}: {
@@ -648,7 +731,7 @@ async function Imprensa({associacoes, entregas, totalMudas}: {
  entregas: Array<{municipio:string; quantidade:number}>;
  totalMudas:number;
 }) {
- const {reportagens, falhas} = await buscarReportagensImprensa();
+ const {reportagens, falhas, usandoReferencia} = await buscarReportagensImprensa();
  const parceiros = associacoes.map(({nome,razaoSocial,municipiosJson})=>{
   let municipios: unknown;
   try { municipios = JSON.parse(municipiosJson); } catch { municipios = []; }
@@ -676,10 +759,11 @@ async function Imprensa({associacoes, entregas, totalMudas}: {
   <section className="rounded-2xl border bg-white p-5 shadow-sm">
    <div className="flex flex-wrap items-center justify-between gap-3">
     <h2 className="text-lg font-black text-emerald-950">Reportagens na internet</h2>
+    <a href="https://news.google.com/search?q=%22Arranjos+Produtivos%22+%22Esp%C3%ADrito+Santo%22&amp;hl=pt-BR&amp;gl=BR&amp;ceid=BR%3Apt-419" target="_blank" rel="noopener noreferrer" className="text-sm font-bold text-emerald-900 underline">Buscar no Google Notícias</a>
     <a href="/admin?aba=imprensa" className="rounded-lg border px-3 py-2 text-sm font-bold text-emerald-900">Atualizar busca</a>
    </div>
    <p className="mt-2 text-sm text-slate-600">Busca automática no Google Notícias. Confira a pertinência de cada resultado no veículo antes de divulgar.</p>
-   {!!falhas&&<p role="status" className="mt-3 text-sm text-amber-900">{reportagens.length?"Parte da busca está indisponível no momento.":"Não foi possível completar a busca agora."}</p>}
+   {!!falhas&&<p role="status" className="mt-3 text-sm text-amber-900">{usandoReferencia?"A atualização está indisponível. Exibindo o levantamento de 10/12/2026.":reportagens.length?"Parte da busca está indisponível no momento.":"Não foi possível completar a busca agora."}</p>}
    {reportagens.length ? <ul className="mt-3 divide-y">{reportagens.map(item=><li className="py-3" key={item.url}><a href={item.url} target="_blank" rel="noopener noreferrer" className="font-bold text-emerald-900 underline">{item.titulo}</a>{(item.veiculo || item.data !== null)&&<p className="mt-1 text-sm text-slate-600">{[item.veiculo,item.data!==null?data.format(item.data):""].filter(Boolean).join(" · ")}</p>}</li>)}</ul> : !falhas&&<p className="mt-4 text-sm">Nenhuma reportagem encontrada nas buscas atuais.</p>}
   </section>
  </div>;
