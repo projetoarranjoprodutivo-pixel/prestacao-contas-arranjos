@@ -19,7 +19,7 @@ export async function POST(request: Request) {
   const nomeCompleto = String(form.get("nomeCompleto") || "").trim().toLocaleUpperCase("pt-BR");
   const email = String(form.get("email") || "").trim().toLowerCase();
   const funcaoInformada = String(form.get("funcao") || "");
-  const funcao = ["colaborador", "associacao", "aderes", "admin", PERFIL_CONSULTOR_PROJETO].includes(funcaoInformada) ? funcaoInformada : "colaborador";
+  const funcao = ["colaborador", "associacao", "aderes", "comunicacao", "admin", PERFIL_CONSULTOR_PROJETO].includes(funcaoInformada) ? funcaoInformada : "colaborador";
   const exigeAssociacao = funcao === "associacao" || funcao === PERFIL_CONSULTOR_PROJETO;
   const associacao = exigeAssociacao ? String(form.get("associacao") || "").trim().toLocaleUpperCase("pt-BR") : null;
 
