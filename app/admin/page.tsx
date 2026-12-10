@@ -31,6 +31,7 @@ import { associacoesDoColaborador, avaliarNotasServico, chaveArquivoNotaServico,
 import { ehEntregaMudas, quantidadeEntregue, tipoMudaEntregue } from "@/lib/entregas-mudas";
 import {and,count,eq,inArray,or,sql} from "drizzle-orm";
 import { vinculoNotaNasCompetencias } from "@/db/vinculo-nota";
+import { BotaoConviteAgenda } from "./agenda-entregas/convite-agenda";
 import { carregarAgenda } from "@/lib/agenda-entregas-store";
 import { mesclarAgenda, ordenarAgenda } from "@/lib/agenda-entregas";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
@@ -793,7 +794,11 @@ async function AgendaComunicacao() {
      </tr></thead>
      <tbody className="divide-y">
       {agenda.map(item => <tr key={item.id}>
-       <th scope="row" className="p-3">{item.municipio}</th>
+       <th scope="row" className="p-3">
+        <span className="block">{item.municipio}</span>
+        <BotaoConviteAgenda item={{municipio:item.municipio, previsao:item.previsao, horario:item.horario,
+         endereco:item.endereco, culturas:item.culturas, quantidade:item.quantidade}}/>
+       </th>
        <td className="p-3"><span>{item.previsao || "Data a definir"}{item.horario && " · " + item.horario}</span>{item.endereco && <span className="block text-slate-600">{item.endereco}</span>}</td>
        <td className="p-3">{[item.culturas, item.quantidade].filter(Boolean).join(" · ") || "—"}</td>
        <td className="p-3">{situacoes[item.status]}</td>
