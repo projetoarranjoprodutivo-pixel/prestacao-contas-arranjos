@@ -31,6 +31,8 @@ import { associacoesDoColaborador, avaliarNotasServico, chaveArquivoNotaServico,
 import { ehEntregaMudas, quantidadeEntregue, tipoMudaEntregue } from "@/lib/entregas-mudas";
 import {and,count,eq,inArray,or,sql} from "drizzle-orm";
 import { vinculoNotaNasCompetencias } from "@/db/vinculo-nota";
+import { carregarAgenda } from "@/lib/agenda-entregas-store";
+import { mesclarAgenda, ordenarAgenda } from "@/lib/agenda-entregas";
 import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { chaveMunicipio, mapaAssociacoesPorMunicipio } from "@/lib/associacoes-municipios";
 
@@ -62,10 +64,11 @@ const gruposNavegacao=[
   {titulo:"ACOMPANHAMENTO",itens:[["resumo","RESUMO E MUDAS"],["pendencias","PENDÊNCIAS"],["agenda-entregas","AGENDA DE ENTREGAS"],["transparencia","TRANSPARÊNCIA"],["conferencia-extratos","CONFERÊNCIA EXTRATO / NOTAS"]]},
   {titulo:"EXECUÇÃO MENSAL",itens:[["planos","PLANOS"],["prestacoes","PRESTAÇÕES"],["importar-relatorios","IMPORTAR RELATÓRIOS"]]},
   {titulo:"ADERES E RELATÓRIOS",itens:[["envio-doc-associacao","ENVIO DOC. ASSOCIAÇÃO"],["documentos-associacoes","ADERES"],["pdfs","GERAR PDFS"],["oficios-anexos","OFÍCIO E ANEXOS"]]},
-  {titulo:"COMUNICAÇÃO",itens:[["imprensa","IMPRENSA"]]},
+  {titulo:"COMUNICAÇÃO",itens:[["imprensa","IMPRENSA"],["agenda-comunicacao","AGENDA DE ENTREGAS"]]},
   {titulo:"CADASTROS E ACESSOS",itens:[["associacoes","ASSOCIAÇÕES"],["usuarios","COLABORADORES"],["agricultores","CADASTRO DE AGRICULTORES"],["acessos","USUÁRIOS E SENHAS"]]},
 ] as const;
 const titulosAbas:Record<string,{titulo:string;descricao:string}>={
+  "agenda-comunicacao":{titulo:"AGENDA DE ENTREGAS",descricao:"PROGRAMAÇÃO DE ENTREGAS PARA A EQUIPE DE COMUNICAÇÃO."},
   imprensa:{titulo:"IMPRENSA",descricao:"INFORMAÇÕES DO PROJETO PARA VEÍCULOS DE COMUNICAÇÃO."},
   resumo:{titulo:"RESUMO E ENTREGAS DE MUDAS",descricao:"VISÃO GERAL DAS ENTREGAS, USUÁRIOS E DOCUMENTOS."},
   pendencias:{titulo:"PENDÊNCIAS",descricao:"ACOMPANHE O QUE AINDA PRECISA SER ENTREGUE."},
@@ -101,7 +104,7 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
   }
   const rotuloCompetencias=competenciasSelecionadas.join(" · ");const queryCompetencias=competenciasSelecionadas.map(valor=>`competencias=${encodeURIComponent(valor)}`).join("&");const abasAderes = new Set(["documentos-associacoes", "oficios-anexos"]);
   const mesesEncerrados = competenciasEncerradas(competenciasSelecionadas);
-  const abasValidas = acessoComunicacao ? new Set(["imprensa"]) : acessoAderes ? abasAderes : new Set(Object.keys(titulosAbas));
+  const abasValidas = acessoComunicacao ? new Set(["imprensa","agenda-comunicacao"]) : acessoAderes ? abasAderes : new Set(Object.keys(titulosAbas));
   const aba = params.aba && abasValidas.has(params.aba) ? params.aba : acessoComunicacao ? "imprensa" : acessoAderes ? "documentos-associacoes" : "resumo";
   const menu = acessoComunicacao ? gruposNavegacao.filter(grupo => grupo.titulo === "COMUNICAÇÃO") : acessoAderes
     ? gruposNavegacao.filter(grupo => grupo.itens.some(([id]) => abasAderes.has(id)))
@@ -380,7 +383,7 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
     {rotulo:"Docs. vencidos",valor:vencidos.length,Icon:FileClock},
   ];
   return <main className="min-h-screen bg-slate-100 text-slate-900"><header className="bg-[#123b2a] text-white"><div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4"><div><p className="font-bold">{acessoComunicacao?"Comunicação · Arranjos Produtivos":acessoAderes?"ADERES · Arranjos Produtivos":"Administração · Arranjos Produtivos"}</p><p className="text-sm text-emerald-100">{perfil.email}</p></div><div className="flex flex-wrap justify-end gap-2">{!acessoComunicacao&&<a href="https://guia-culturas-arranjos.arranjosprodutivoses.workers.dev/" target="_blank" rel="noreferrer" className="rounded-lg bg-[#e6b44a] px-4 py-2 text-sm font-black text-[#123b2a]">Guia de Manejo de Culturas</a>}{!acessoComunicacao&&!acessoAderes&&<a href="/portal-associacao" className="rounded-lg border border-white/30 px-4 py-2 text-sm font-bold">Portal das associações</a>}<a href={acessoComunicacao?"/api/auth/logout":"/"} className="rounded-lg border border-white/30 px-4 py-2 text-sm font-bold">Sair do painel</a></div></div></header><div className="mx-auto max-w-7xl px-5 py-7">
-    <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-sm font-bold uppercase tracking-wider text-emerald-700">{acessoComunicacao?"ÁREA EXCLUSIVA DE COMUNICAÇÃO":acessoAderes?"ÁREA EXCLUSIVA ADERES":"PAINEL ADMINISTRATIVO"}</p><h1 className="mt-1 text-3xl font-black">{titulosAbas[aba].titulo}</h1><p className="mt-2 text-sm font-semibold text-slate-600">{titulosAbas[aba].descricao}</p></div>{!acessoComunicacao&&aba!=="oficios-anexos"&&<CompetenciasFiltro situacaoPendencias={aba==="pendencias"?params.situacaoPendencias:undefined} colaboradorPendencias={aba==="pendencias"?params.colaboradorPendencias:undefined} associacaoPendencias={aba==="pendencias"?params.associacaoPendencias:undefined} associacaoDocumentos={aba==="documentos-associacoes"?associacaoDocumentos:undefined} aba={aba} iniciais={competenciasSelecionadas} disponiveis={competenciasDisponiveis}/>}</div>
+    <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-sm font-bold uppercase tracking-wider text-emerald-700">{acessoComunicacao?"ÁREA EXCLUSIVA DE COMUNICAÇÃO":acessoAderes?"ÁREA EXCLUSIVA ADERES":"PAINEL ADMINISTRATIVO"}</p><h1 className="mt-1 text-3xl font-black">{titulosAbas[aba].titulo}</h1><p className="mt-2 text-sm font-semibold text-slate-600">{titulosAbas[aba].descricao}</p></div>{!acessoComunicacao&&aba!=="agenda-comunicacao"&&aba!=="oficios-anexos"&&<CompetenciasFiltro situacaoPendencias={aba==="pendencias"?params.situacaoPendencias:undefined} colaboradorPendencias={aba==="pendencias"?params.colaboradorPendencias:undefined} associacaoPendencias={aba==="pendencias"?params.associacaoPendencias:undefined} associacaoDocumentos={aba==="documentos-associacoes"?associacaoDocumentos:undefined} aba={aba} iniciais={competenciasSelecionadas} disponiveis={competenciasDisponiveis}/>}</div>
     <nav className={`mt-6 grid gap-3 rounded-2xl border bg-white p-3 shadow-sm ${acessoComunicacao||acessoAderes?"sm:max-w-fit":"sm:grid-cols-2 xl:grid-cols-5"}`} aria-label="NAVEGAÇÃO DO PAINEL">{menu.map(grupo=><section key={grupo.titulo} className="rounded-xl bg-slate-50 p-2"><p className="px-2 py-1 text-[11px] font-black tracking-wider text-slate-500">{grupo.titulo}</p><div className="mt-1 flex flex-wrap gap-1">{grupo.itens.filter(([id])=>!acessoAderes||abasAderes.has(id)).map(([id,nome])=><a key={id} href={id==="agricultores"?"/admin/agricultores":id==="conferencia-extratos"?"/admin/conferencia-extratos":id==="transparencia"?"/transparencia":id==="agenda-entregas"?"/admin/agenda-entregas":id==="importar-relatorios"?"/admin/importar-relatorios":`/admin?aba=${id}&${queryCompetencias}`} aria-current={aba===id?"page":undefined} className={`flex min-h-10 flex-1 items-center justify-center rounded-lg px-3 py-2 text-center text-xs font-black ${aba===id?"bg-emerald-800 text-white shadow-sm":"bg-white text-slate-700 hover:bg-emerald-50 hover:text-emerald-900"}`}>{nome}</a>)}</div></section>)}</nav>
     {atalhosInternos[aba]&&<NavegacaoInterna itens={atalhosInternos[aba]}/>}
     {aba==="oficios-anexos"&&<OficiosAnexosForm associacoes={associacoesAtivas} competencias={competenciasSelecionadas}/>}
@@ -414,6 +417,7 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
       <a href={`/api/prestacao/pdf?id=${r.id}&visualizar=1`} target="_blank" rel="noopener" className="font-bold text-emerald-800 hover:underline">Visualizar</a>
       <a href={`/api/prestacao/pdf?id=${r.id}`} className="font-bold text-blue-800 hover:underline">Baixar PDF</a>
     </div></td></tr>})}</tbody></table></div></ModuloRecolhivel>)}{!totalPrestacoesListadas&&<p className="py-8 text-center text-slate-500">Nenhuma prestação encontrada para os filtros selecionados.</p>}</div></ModuloRecolhivel></div>}
+    {aba==="agenda-comunicacao"&&<AgendaComunicacao/>}
     {aba==="imprensa"&&<Imprensa associacoes={listaAssociacoes.filter(item=>item.ativo).map(({nome,razaoSocial,municipiosJson})=>({nome,razaoSocial,municipiosJson}))} entregas={resumoMudas.map(({municipio,dados})=>({municipio,quantidade:dados.quantidade}))} totalMudas={totalMudas}/>}
     {aba==="associacoes"&&<AssociacoesClient itens={listaAssociacoes.filter(a=>a.ativo)} extratosPorAssociacao={Object.fromEntries([...extratosPorAssociacao].map(([nome, arquivos]) => [nome, [...arquivos.values()]]))}/>}
     {aba==="envio-doc-associacao"&&<section id="envio-documentos" className="scroll-mt-5 mt-6"><DocumentosAssociacaoAdmin associacoes={associacoesAtivas}/></section>}
@@ -767,4 +771,35 @@ async function Imprensa({associacoes, entregas, totalMudas}: {
    {reportagens.length ? <ul className="mt-3 divide-y">{reportagens.map(item=><li className="py-3" key={item.url}><a href={item.url} target="_blank" rel="noopener noreferrer" className="font-bold text-emerald-900 underline">{item.titulo}</a>{(item.veiculo || item.data !== null)&&<p className="mt-1 text-sm text-slate-600">{[item.veiculo,item.data!==null?data.format(item.data):""].filter(Boolean).join(" · ")}</p>}</li>)}</ul> : !falhas&&<p className="mt-4 text-sm">Nenhuma reportagem encontrada nas buscas atuais.</p>}
   </section>
  </div>;
+}
+
+
+async function AgendaComunicacao() {
+ const agenda = await carregarAgenda().then(itens => ordenarAgenda(mesclarAgenda(itens), "previsao"), () => null);
+ const situacoes = {
+  "sem-data": "Sem data", programada: "Programada", confirmada: "Confirmada",
+  concluida: "Concluída", cancelada: "Cancelada",
+ };
+ return <section aria-label="Programação de entregas" className="mt-6 rounded-2xl border bg-white p-4 shadow-sm sm:p-5">
+  {agenda === null ? <p role="status" className="text-sm text-amber-900">Não foi possível carregar a agenda. Atualize a página para tentar novamente.</p> :
+   !agenda.length ? <p className="text-sm text-slate-600">Nenhuma entrega na agenda.</p> :
+   <div className="overflow-x-auto">
+    <table className="w-full min-w-[620px] text-left text-sm">
+     <thead><tr className="border-b bg-emerald-50 text-emerald-950">
+      <th scope="col" className="p-3">Município</th>
+      <th scope="col" className="p-3">Data e local</th>
+      <th scope="col" className="p-3">Culturas e quantidade</th>
+      <th scope="col" className="p-3">Situação</th>
+     </tr></thead>
+     <tbody className="divide-y">
+      {agenda.map(item => <tr key={item.id}>
+       <th scope="row" className="p-3">{item.municipio}</th>
+       <td className="p-3"><span>{item.previsao || "Data a definir"}{item.horario && " · " + item.horario}</span>{item.endereco && <span className="block text-slate-600">{item.endereco}</span>}</td>
+       <td className="p-3">{[item.culturas, item.quantidade].filter(Boolean).join(" · ") || "—"}</td>
+       <td className="p-3">{situacoes[item.status]}</td>
+      </tr>)}
+     </tbody>
+    </table>
+   </div>}
+ </section>;
 }
