@@ -1,17 +1,21 @@
 "use client";
-import {useState} from "react";
+import {useCallback, useEffect, useState} from "react";
 import { lerSaidas } from "@/lib/conferencia-extratos";
 
 export type ExtratoDoTermo = { key: string; nome: string; inicio: string; fim: string };
 const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-export default function TermoFomento({id,nome,documentos,extratos=[]}:{id:number;nome:string;extratos?:ExtratoDoTermo[];documentos:Array<{key:string;nome:string;categoria?:string;valorGlobal?:number}>}){
+const semExtratos: ExtratoDoTermo[] = [];
+let filaDeLeitura: Promise<void> = Promise.resolve();
+
+export default function TermoFomento({id,nome,documentos,extratos=semExtratos}:{id:number;nome:string;extratos?:ExtratoDoTermo[];documentos:Array<{key:string;nome:string;categoria?:string;valorGlobal?:number}>}){
  const [msg,setMsg]=useState("");const [salvando,setSalvando]=useState(false);
  const [total, setTotal] = useState<number | null>(null);
- const [lendo, setLendo] = useState(false);
+ const [lendo, setLendo] = useState(extratos.length > 0);
  const [aviso, setAviso] = useState("");
  const termos=documentos.filter(d=>d.categoria==="termo-fomento");
 
- async function calcularSaidas() {
+ const calcularSaidas = useCallback(async (signal?: AbortSignal) => {
+  if (signal?.aborted) return;
   setLendo(true);
   setTotal(null);
   setAviso("");
@@ -22,8 +26,11 @@ export default function TermoFomento({id,nome,documentos,extratos=[]}:{id:number
   try {
    const { lerTextoRelatorioPdf } = await import("@/lib/leitura-pdf-browser");
    for (const extrato of extratos) {
+    if (signal?.aborted) return;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 60_000);
+    const cancelar = () => controller.abort();
+    signal?.addEventListener("abort", cancelar, { once: true });
+    const timeout = window.setTimeout(cancelar, 60_000);
     try {
      const resposta = await fetch("/api/admin/documentos-associacao/arquivo?key=" + encodeURIComponent(extrato.key), { signal: controller.signal });
      if (!resposta.ok) continue;
@@ -49,24 +56,33 @@ export default function TermoFomento({id,nome,documentos,extratos=[]}:{id:number
      // Um arquivo indisponível não invalida os demais extratos.
     } finally {
      window.clearTimeout(timeout);
+     signal?.removeEventListener("abort", cancelar);
     }
    }
+   if (signal?.aborted) return;
    if (lidos) setTotal(centavos);
    if (lidos < extratos.length) setAviso(`Leitura parcial: ${lidos} de ${extratos.length} extrato(s).`);
    else if (comAvisos) setAviso("Há linhas sem classificação. Confira os extratos.");
   } catch {
-   setAviso("Não foi possível iniciar a leitura dos extratos.");
+   if (!signal?.aborted) setAviso("Não foi possível iniciar a leitura dos extratos.");
   } finally {
-   setLendo(false);
+   if (!signal?.aborted) setLendo(false);
   }
- }
+ }, [extratos]);
+
+ useEffect(() => {
+  if (!extratos.length) return;
+  const controller = new AbortController();
+  filaDeLeitura = filaDeLeitura.then(() => calcularSaidas(controller.signal));
+  return () => controller.abort();
+ }, [calcularSaidas, extratos]);
 
  const saidas = <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs">
   <p className="font-semibold text-emerald-900">Total de saídas em extrato</p>
   <p className="mt-1 font-bold" aria-live="polite">{total !== null ? moeda.format(total / 100) : extratos.length ? "—" : "Sem extrato cadastrado"}</p>
   {aviso && <p role="status" className="mt-1 text-amber-900">{aviso}</p>}
-  {!!extratos.length && <button type="button" onClick={calcularSaidas} disabled={lendo} className="mt-1 font-bold text-emerald-800 underline disabled:opacity-50">
-   {lendo ? "Lendo extratos…" : total === null ? "Calcular saídas" : "Atualizar total"}
+  {!!extratos.length && <button type="button" onClick={() => void calcularSaidas()} disabled={lendo} className="mt-1 font-bold text-emerald-800 underline disabled:opacity-50">
+   {lendo ? "Lendo extratos…" : total === null ? "Tentar novamente" : "Atualizar total"}
   </button>}
  </div>;
  return <div className="mt-3 border-t pt-3"><p className="text-xs font-bold text-emerald-900">TERMO DE FOMENTO</p>{termos.map(d=><div key={d.key} className="mb-3"><a href={`/api/admin/associacoes/termo-fomento?id=${id}&key=${encodeURIComponent(d.key)}`} target="_blank" rel="noopener noreferrer" className="mt-2 block rounded-lg border border-emerald-700 bg-white px-3 py-2 text-sm font-bold text-emerald-900">Consultar termo de fomento<span className="block break-words text-xs font-normal">{d.nome}</span></a><div className="mt-2 flex flex-wrap items-end gap-3"><ValorTermo id={id} documento={d}/>{saidas}</div></div>)}{!termos.length&&<p className="mt-1 text-xs text-slate-500">Nenhum termo cadastrado.</p>}{!termos.length&&<div className="mt-2">{saidas}</div>}<label className="mt-2 block text-xs font-semibold">{salvando?"Enviando…":"Incluir termo de fomento (PDF)"}<input aria-label={`Termo de fomento ${nome}`} type="file" accept="application/pdf,.pdf" disabled={salvando} className="mt-1 block w-full text-xs" onChange={async e=>{const arquivo=e.target.files?.[0];if(!arquivo)return;setSalvando(true);setMsg("");try{const form=new FormData();form.set("id",String(id));form.set("arquivo",arquivo);const r=await fetch("/api/admin/associacoes/termo-fomento",{method:"POST",body:form});const d=await r.json() as {message:string};if(!r.ok)throw new Error(d.message);setMsg(d.message);location.reload();}catch(err){setMsg(err instanceof Error?err.message:"Erro ao enviar.");}finally{setSalvando(false);}}}/></label>{msg&&<p role="status" className="mt-2 text-xs">{msg}</p>}</div>;
