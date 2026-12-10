@@ -32,6 +32,8 @@ export function lerSaidas(texto: string, inicio: string, fim = inicio) {
       if (mes >= 0) data = `20${mesBanestes[2]}-${String(mes + 1).padStart(2, "0")}-${data.slice(-2)}`;
     }
     if (!corpo || /^(?:saldo\w*|total|resumo|p.gina|data|per[ií]odo)\b/i.test(corpo)) continue;
+    // Aplicação e resgate movimentam recursos entre a conta e o investimento da própria associação.
+    if (/^(?:aplica[çc][ãa]o|resgate)\s+(?:t[ií]tulo\s+banestes|rende\+|autom[aá]tic[oa]|financeir[oa]|cdb\b|rd[bB]\b|fundo\s+de\s+investimento)/i.test(corpo)) continue;
 
     // O Banestes inclui a data e a hora do PIX dentro do histórico.
     const dataPix = corpo.match(/\b(\d{2})\/(\d{2})\/(\d{4})(?=[\s:-]+\d{2}:\d{2})/);
