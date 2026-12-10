@@ -4,6 +4,17 @@ import { lerSaidas } from "@/lib/conferencia-extratos";
 
 export type ExtratoDoTermo = { key: string; nome: string; inicio: string; fim: string };
 const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const meses = new Intl.DateTimeFormat("pt-BR", { month: "long", timeZone: "UTC" });
+
+function periodoDosExtratos(inicio: string, fim: string) {
+ const mes = (valor: string) => meses.format(new Date(valor + "-01T00:00:00Z"));
+ const anoInicial = inicio.slice(0, 4);
+ const anoFinal = fim.slice(0, 4);
+ if (inicio === fim) return `${mes(inicio)} de ${anoInicial}`;
+ if (anoInicial === anoFinal) return `${mes(inicio)} a ${mes(fim)} de ${anoFinal}`;
+ return `${mes(inicio)} de ${anoInicial} a ${mes(fim)} de ${anoFinal}`;
+}
+
 const semExtratos: ExtratoDoTermo[] = [];
 let filaDeLeitura: Promise<void> = Promise.resolve();
 
@@ -11,18 +22,19 @@ export default function TermoFomento({id,nome,documentos,extratos=semExtratos}:{
  const [msg,setMsg]=useState("");const [salvando,setSalvando]=useState(false);
  const [total, setTotal] = useState<number | null>(null);
  const [lendo, setLendo] = useState(extratos.length > 0);
- const [aviso, setAviso] = useState("");
+ const [periodo, setPeriodo] = useState("");
  const termos=documentos.filter(d=>d.categoria==="termo-fomento");
 
  const calcularSaidas = useCallback(async (signal?: AbortSignal) => {
   if (signal?.aborted) return;
   setLendo(true);
   setTotal(null);
-  setAviso("");
+  setPeriodo("");
   const ocorrencias = new Map<string, number>();
   let centavos = 0;
   let lidos = 0;
-  const avisos: string[] = [];
+  let inicio = "";
+  let fim = "";
   try {
    const { lerTextoRelatorioPdf } = await import("@/lib/leitura-pdf-browser");
    for (const extrato of extratos) {
@@ -39,10 +51,9 @@ export default function TermoFomento({id,nome,documentos,extratos=semExtratos}:{
      const texto = await lerTextoRelatorioPdf(new File([pdf], extrato.nome), controller.signal, () => {});
      if (!texto.replace(/\[PÁGINA \d+\]/g, "").trim()) throw new Error("PDF sem texto pesquisável");
      const leitura = lerSaidas(texto, extrato.inicio, extrato.fim);
-     if (leitura.linhasSemIndicador && !(!leitura.saidas.length && /\bsem\s+movimento\s+no\s+per[ií]odo\b/i.test(texto))) {
-      avisos.push(`${extrato.nome}: ${leitura.linhasSemIndicador} linha(s) sem classificação.`);
-     }
      lidos++;
+     if (/^20\d{2}-(0[1-9]|1[0-2])$/.test(extrato.inicio) && (!inicio || extrato.inicio < inicio)) inicio = extrato.inicio;
+     if (/^20\d{2}-(0[1-9]|1[0-2])$/.test(extrato.fim) && (!fim || extrato.fim > fim)) fim = extrato.fim;
      const nesteExtrato = new Map<string, number>();
      for (const saida of leitura.saidas) {
       const chave = JSON.stringify([saida.data, saida.descricao.toUpperCase().replace(/\s+/g, " ").trim(), saida.centavos]);
@@ -53,10 +64,8 @@ export default function TermoFomento({id,nome,documentos,extratos=semExtratos}:{
       ocorrencias.set(chave, vezes);
       centavos += saida.centavos;
      }
-    } catch (erro) {
-     if (signal?.aborted) return;
-     const motivo = controller.signal.aborted ? "tempo de leitura excedido" : erro instanceof Error ? erro.message : "falha ao abrir o PDF";
-     avisos.push(`${extrato.nome}: ${motivo}.`);
+    } catch {
+     // A conferência de extratos apresenta o diagnóstico por arquivo.
     } finally {
      window.clearTimeout(timeout);
      signal?.removeEventListener("abort", cancelar);
@@ -64,9 +73,9 @@ export default function TermoFomento({id,nome,documentos,extratos=semExtratos}:{
    }
    if (signal?.aborted) return;
    if (lidos) setTotal(centavos);
-   setAviso(avisos.join(" "));
+   if (inicio && fim) setPeriodo(periodoDosExtratos(inicio, fim));
   } catch {
-   if (!signal?.aborted) setAviso("Não foi possível iniciar a leitura dos extratos.");
+   // Mantém o total indisponível quando o leitor não inicia.
   } finally {
    if (!signal?.aborted) setLendo(false);
   }
@@ -80,12 +89,9 @@ export default function TermoFomento({id,nome,documentos,extratos=semExtratos}:{
  }, [calcularSaidas, extratos]);
 
  const saidas = <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs">
-  <p className="font-semibold text-emerald-900">Total de saídas em extrato</p>
-  <p className="mt-1 font-bold" aria-live="polite">{total !== null ? moeda.format(total / 100) : extratos.length ? "—" : "Sem extrato cadastrado"}</p>
-  {aviso && <p role="status" className="mt-1 text-amber-900">{aviso}</p>}
-  {!!extratos.length && <button type="button" onClick={() => void calcularSaidas()} disabled={lendo} className="mt-1 font-bold text-emerald-800 underline disabled:opacity-50">
-   {lendo ? "Lendo extratos…" : total === null ? "Tentar novamente" : "Atualizar total"}
-  </button>}
+  <p className="font-semibold text-emerald-900">Saídas em extrato</p>
+  {periodo && <p className="mt-1 text-slate-700">{periodo}</p>}
+  <p className="mt-1 font-bold" aria-live="polite">{total !== null ? moeda.format(total / 100) : lendo ? "Calculando…" : extratos.length ? "—" : "Sem extrato cadastrado"}</p>
  </div>;
  return <div className="mt-3 border-t pt-3"><p className="text-xs font-bold text-emerald-900">TERMO DE FOMENTO</p>{termos.map(d=><div key={d.key} className="mb-3"><a href={`/api/admin/associacoes/termo-fomento?id=${id}&key=${encodeURIComponent(d.key)}`} target="_blank" rel="noopener noreferrer" className="mt-2 block rounded-lg border border-emerald-700 bg-white px-3 py-2 text-sm font-bold text-emerald-900">Consultar termo de fomento<span className="block break-words text-xs font-normal">{d.nome}</span></a><div className="mt-2 flex flex-wrap items-end gap-3"><ValorTermo id={id} documento={d}/>{saidas}</div></div>)}{!termos.length&&<p className="mt-1 text-xs text-slate-500">Nenhum termo cadastrado.</p>}{!termos.length&&<div className="mt-2">{saidas}</div>}<label className="mt-2 block text-xs font-semibold">{salvando?"Enviando…":"Incluir termo de fomento (PDF)"}<input aria-label={`Termo de fomento ${nome}`} type="file" accept="application/pdf,.pdf" disabled={salvando} className="mt-1 block w-full text-xs" onChange={async e=>{const arquivo=e.target.files?.[0];if(!arquivo)return;setSalvando(true);setMsg("");try{const form=new FormData();form.set("id",String(id));form.set("arquivo",arquivo);const r=await fetch("/api/admin/associacoes/termo-fomento",{method:"POST",body:form});const d=await r.json() as {message:string};if(!r.ok)throw new Error(d.message);setMsg(d.message);location.reload();}catch(err){setMsg(err instanceof Error?err.message:"Erro ao enviar.");}finally{setSalvando(false);}}}/></label>{msg&&<p role="status" className="mt-2 text-xs">{msg}</p>}</div>;
 }
