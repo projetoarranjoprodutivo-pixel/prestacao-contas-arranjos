@@ -22,7 +22,7 @@ export default function TermoFomento({id,nome,documentos,extratos=semExtratos}:{
   const ocorrencias = new Map<string, number>();
   let centavos = 0;
   let lidos = 0;
-  let comAvisos = 0;
+  const avisos: string[] = [];
   try {
    const { lerTextoRelatorioPdf } = await import("@/lib/leitura-pdf-browser");
    for (const extrato of extratos) {
@@ -33,14 +33,15 @@ export default function TermoFomento({id,nome,documentos,extratos=semExtratos}:{
     const timeout = window.setTimeout(cancelar, 60_000);
     try {
      const resposta = await fetch("/api/admin/documentos-associacao/arquivo?key=" + encodeURIComponent(extrato.key), { signal: controller.signal });
-     if (!resposta.ok) continue;
+     if (!resposta.ok) throw new Error("arquivo indisponível");
      const pdf = await resposta.blob();
-     if (pdf.type !== "application/pdf") continue;
+     if (pdf.type !== "application/pdf") throw new Error("arquivo fora do formato PDF");
      const texto = await lerTextoRelatorioPdf(new File([pdf], extrato.nome), controller.signal, () => {});
-     if (!texto.replace(/\[PÁGINA \d+\]/g, "").trim()) continue;
+     if (!texto.replace(/\[PÁGINA \d+\]/g, "").trim()) throw new Error("PDF sem texto pesquisável");
      const leitura = lerSaidas(texto, extrato.inicio, extrato.fim);
-     if (leitura.linhasSemIndicador) comAvisos++;
-     if (!leitura.saidas.length && leitura.linhasSemIndicador) continue;
+     if (leitura.linhasSemIndicador && !(!leitura.saidas.length && /\bsem\s+movimento\s+no\s+per[ií]odo\b/i.test(texto))) {
+      avisos.push(`${extrato.nome}: ${leitura.linhasSemIndicador} linha(s) sem classificação.`);
+     }
      lidos++;
      const nesteExtrato = new Map<string, number>();
      for (const saida of leitura.saidas) {
@@ -52,8 +53,10 @@ export default function TermoFomento({id,nome,documentos,extratos=semExtratos}:{
       ocorrencias.set(chave, vezes);
       centavos += saida.centavos;
      }
-    } catch {
-     // Um arquivo indisponível não invalida os demais extratos.
+    } catch (erro) {
+     if (signal?.aborted) return;
+     const motivo = controller.signal.aborted ? "tempo de leitura excedido" : erro instanceof Error ? erro.message : "falha ao abrir o PDF";
+     avisos.push(`${extrato.nome}: ${motivo}.`);
     } finally {
      window.clearTimeout(timeout);
      signal?.removeEventListener("abort", cancelar);
@@ -61,8 +64,7 @@ export default function TermoFomento({id,nome,documentos,extratos=semExtratos}:{
    }
    if (signal?.aborted) return;
    if (lidos) setTotal(centavos);
-   if (lidos < extratos.length) setAviso(`Leitura parcial: ${lidos} de ${extratos.length} extrato(s).`);
-   else if (comAvisos) setAviso("Há linhas sem classificação. Confira os extratos.");
+   setAviso(avisos.join(" "));
   } catch {
    if (!signal?.aborted) setAviso("Não foi possível iniciar a leitura dos extratos.");
   } finally {
