@@ -3,10 +3,11 @@ import { getDb } from "@/db";
 import { colaboradores, prestacoes } from "@/db/schema";
 import { apurarDuracoesRelatorio, formatarDuracao, type DuracaoAtividade } from "@/lib/duracao-relatorios";
 import { listaJson } from "@/lib/importacao-relatorios";
+import { associacoesDoColaborador, chaveAssociacaoNota } from "@/lib/notas-servico";
 import { ativoNaCompetencia } from "@/lib/vinculo-colaborador";
 
 type Colaborador = Pick<typeof colaboradores.$inferSelect,
-  "authUserId" | "nomeCompleto" | "dataAdmissao" | "dataSaida"
+  "authUserId" | "nomeCompleto" | "dataAdmissao" | "dataSaida" | "associacao" | "associacoesJson"
 >;
 
 const MINUTOS_PREVISTOS_POR_MES = 160 * 60;
@@ -17,6 +18,8 @@ export default async function ContadorHoras({ usuarios, meses }: {
 }) {
   const relatorios = meses.length ? await getDb().select({
     usuario: prestacoes.authUserId,
+    competencia: prestacoes.competencia,
+    associacao: prestacoes.associacao,
     atividades: prestacoes.atividadesJson,
     totalMinutos: prestacoes.totalMinutos,
     status: prestacoes.status,
@@ -28,22 +31,38 @@ export default async function ContadorHoras({ usuarios, meses }: {
     `) : [];
 
   const minutosPorUsuario = new Map<string, number>();
+  const associacoesRecebidas = new Map<string, Set<string>>();
   for (const relatorio of relatorios) {
     const atividades = listaJson<DuracaoAtividade>(relatorio.atividades).filter(Boolean);
     const { minutos } = apurarDuracoesRelatorio(atividades, relatorio.totalMinutos, undefined, relatorio.status === "importado");
     minutosPorUsuario.set(relatorio.usuario, (minutosPorUsuario.get(relatorio.usuario) ?? 0) + minutos);
+    const chave = `${relatorio.usuario}|${relatorio.competencia}`;
+    const recebidas = associacoesRecebidas.get(chave) ?? new Set<string>();
+    recebidas.add(chaveAssociacaoNota(relatorio.associacao));
+    associacoesRecebidas.set(chave, recebidas);
   }
 
   const totais = usuarios.map(usuario => {
-    const mesesPrevistos = meses.filter(mes => ativoNaCompetencia(usuario, mes)).length;
+    const mesesDoVinculo = meses.filter(mes => ativoNaCompetencia(usuario, mes));
+    const mesesPrevistos = mesesDoVinculo.length;
+    const associacoes = associacoesDoColaborador(usuario);
+    const faltantes = (associacoes.length ? associacoes : [""]).map(associacao => {
+      const chaveAssociacao = chaveAssociacaoNota(associacao);
+      const competencias = mesesDoVinculo.filter(mes => {
+        const recebidas = associacoesRecebidas.get(`${usuario.authUserId}|${mes}`);
+        return associacao ? !recebidas?.has(chaveAssociacao) : !recebidas?.size;
+      });
+      return { associacao, competencias };
+    }).filter(item => item.competencias.length > 0);
+    const totalFaltantes = faltantes.reduce((total, item) => total + item.competencias.length, 0);
     const trabalhados = Math.round(minutosPorUsuario.get(usuario.authUserId) ?? 0);
     const previstos = mesesPrevistos * MINUTOS_PREVISTOS_POR_MES;
-    return { ...usuario, mesesPrevistos, trabalhados, previstos, diferenca: trabalhados - previstos };
+    return { ...usuario, mesesPrevistos, trabalhados, previstos, diferenca: trabalhados - previstos, faltantes, totalFaltantes };
   }).filter(item => item.mesesPrevistos > 0 || item.trabalhados > 0)
     .sort((a, b) => a.nomeCompleto.localeCompare(b.nomeCompleto, "pt-BR"));
 
   return (
-    <section aria-label="Totais de horas por colaborador" className="mt-6 rounded-2xl border bg-white p-4 shadow-sm sm:p-5">
+    <section aria-label="Horas e prestações por colaborador" className="mt-6 rounded-2xl border bg-white p-4 shadow-sm sm:p-5">
       <p className="text-sm text-slate-600">
         O contador usa os meses encerrados do filtro. A previsão é de 160 h por mês de vínculo, e a diferença é calculada subtraindo as horas previstas das trabalhadas.
       </p>
@@ -56,10 +75,11 @@ export default async function ContadorHoras({ usuarios, meses }: {
                 <th scope="col" className="text-right">Horas trabalhadas</th>
                 <th scope="col" className="text-right">Horas previstas</th>
                 <th scope="col" className="text-right">Diferença</th>
+                <th scope="col">Prestações faltantes</th>
               </tr>
             </thead>
             <tbody>
-              {totais.map(({ authUserId, nomeCompleto, mesesPrevistos, trabalhados, previstos, diferenca }) => (
+              {totais.map(({ authUserId, nomeCompleto, mesesPrevistos, trabalhados, previstos, diferenca, faltantes, totalFaltantes }) => (
                 <tr key={authUserId} className="border-b last:border-0">
                   <th scope="row" className="font-semibold">{nomeCompleto}</th>
                   <td className="text-right tabular-nums">{formatarDuracao(trabalhados)}</td>
@@ -71,6 +91,25 @@ export default async function ContadorHoras({ usuarios, meses }: {
                   </td>
                   <td className={`text-right font-bold tabular-nums ${diferenca < 0 ? "text-red-700" : diferenca > 0 ? "text-emerald-800" : ""}`}>
                     {diferenca < 0 ? "−" : diferenca > 0 ? "+" : ""}{formatarDuracao(Math.abs(diferenca))}
+                  </td>
+                  <td className="min-w-36">
+                    {totalFaltantes ? (
+                      <details>
+                        <summary className="cursor-pointer font-semibold text-red-700">
+                          {totalFaltantes} {totalFaltantes === 1 ? "faltante" : "faltantes"}
+                        </summary>
+                        <ul className="mt-2 space-y-1 text-xs text-slate-600">
+                          {faltantes.map(({ associacao, competencias }) => (
+                            <li key={associacao}>
+                              {associacao && <strong className="block">{associacao}</strong>}
+                              {competencias.map(mes => `${mes.slice(5)}/${mes.slice(0, 4)}`).join(", ")}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : (
+                      <span className="text-slate-600">{mesesPrevistos ? "Nenhuma" : "—"}</span>
+                    )}
                   </td>
                 </tr>
               ))}
