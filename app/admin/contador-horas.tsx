@@ -7,7 +7,7 @@ import { associacoesDoColaborador, chaveAssociacaoNota } from "@/lib/notas-servi
 import { ativoNaCompetencia } from "@/lib/vinculo-colaborador";
 
 type Colaborador = Pick<typeof colaboradores.$inferSelect,
-  "authUserId" | "nomeCompleto" | "dataAdmissao" | "dataSaida" | "associacao" | "associacoesJson"
+  "authUserId" | "nomeCompleto" | "cargo" | "dataAdmissao" | "dataSaida" | "associacao" | "associacoesJson"
 >;
 
 const MINUTOS_PREVISTOS_POR_MES = 160 * 60;
@@ -32,10 +32,14 @@ export default async function ContadorHoras({ usuarios, meses }: {
 
   const minutosPorUsuario = new Map<string, number>();
   const associacoesRecebidas = new Map<string, Set<string>>();
+  const tecnicos = new Set(usuarios.filter(usuario => /^t[eé]cnic[oa]\b/i.test(usuario.cargo.trim()))
+    .map(usuario => usuario.authUserId));
   for (const relatorio of relatorios) {
-    const atividades = listaJson<DuracaoAtividade>(relatorio.atividades).filter(Boolean);
-    const { minutos } = apurarDuracoesRelatorio(atividades, relatorio.totalMinutos, undefined, relatorio.status === "importado");
-    minutosPorUsuario.set(relatorio.usuario, (minutosPorUsuario.get(relatorio.usuario) ?? 0) + minutos);
+    if (tecnicos.has(relatorio.usuario)) {
+      const atividades = listaJson<DuracaoAtividade>(relatorio.atividades).filter(Boolean);
+      const { minutos } = apurarDuracoesRelatorio(atividades, relatorio.totalMinutos, undefined, relatorio.status === "importado");
+      minutosPorUsuario.set(relatorio.usuario, (minutosPorUsuario.get(relatorio.usuario) ?? 0) + minutos);
+    }
     const chave = `${relatorio.usuario}|${relatorio.competencia}`;
     const recebidas = associacoesRecebidas.get(chave) ?? new Set<string>();
     recebidas.add(chaveAssociacaoNota(relatorio.associacao));
@@ -55,16 +59,19 @@ export default async function ContadorHoras({ usuarios, meses }: {
       return { associacao, competencias };
     }).filter(item => item.competencias.length > 0);
     const totalFaltantes = faltantes.reduce((total, item) => total + item.competencias.length, 0);
-    const trabalhados = Math.round(minutosPorUsuario.get(usuario.authUserId) ?? 0);
+    const usaHorasDoRelatorio = tecnicos.has(usuario.authUserId);
+    const trabalhados = usaHorasDoRelatorio
+      ? Math.round(minutosPorUsuario.get(usuario.authUserId) ?? 0)
+      : mesesDoVinculo.filter(mes => associacoesRecebidas.has(`${usuario.authUserId}|${mes}`)).length * MINUTOS_PREVISTOS_POR_MES;
     const previstos = mesesPrevistos * MINUTOS_PREVISTOS_POR_MES;
-    return { ...usuario, mesesPrevistos, trabalhados, previstos, diferenca: trabalhados - previstos, faltantes, totalFaltantes };
+    return { ...usuario, mesesPrevistos, trabalhados, previstos, diferenca: trabalhados - previstos, faltantes, totalFaltantes, usaHorasDoRelatorio };
   }).filter(item => item.mesesPrevistos > 0 || item.trabalhados > 0)
     .sort((a, b) => a.nomeCompleto.localeCompare(b.nomeCompleto, "pt-BR"));
 
   return (
     <section aria-label="Horas e prestações por colaborador" className="mt-6 rounded-2xl border bg-white p-4 shadow-sm sm:p-5">
       <p className="text-sm text-slate-600">
-        O contador usa os meses encerrados do filtro. A previsão é de 160 h por mês de vínculo, e a diferença é calculada subtraindo as horas previstas das trabalhadas.
+        A previsão é de 160 h por mês encerrado de vínculo. Para técnicos, o contador soma as horas dos relatórios. Para os demais cargos, aplica 160 h por mês com prestação recebida.
       </p>
       {totais.length ? (
         <div className="mt-4 overflow-x-auto">
@@ -79,10 +86,13 @@ export default async function ContadorHoras({ usuarios, meses }: {
               </tr>
             </thead>
             <tbody>
-              {totais.map(({ authUserId, nomeCompleto, mesesPrevistos, trabalhados, previstos, diferenca, faltantes, totalFaltantes }) => (
+              {totais.map(({ authUserId, nomeCompleto, mesesPrevistos, trabalhados, previstos, diferenca, faltantes, totalFaltantes, usaHorasDoRelatorio }) => (
                 <tr key={authUserId} className="border-b last:border-0">
                   <th scope="row" className="font-semibold">{nomeCompleto}</th>
-                  <td className="text-right tabular-nums">{formatarDuracao(trabalhados)}</td>
+                  <td className="text-right tabular-nums">
+                    {formatarDuracao(trabalhados)}
+                    {!usaHorasDoRelatorio && trabalhados > 0 && <span className="block text-xs text-slate-600">Padrão mensal</span>}
+                  </td>
                   <td className="text-right tabular-nums">
                     {formatarDuracao(previstos)}
                     <span className="block whitespace-nowrap text-xs text-slate-600">
