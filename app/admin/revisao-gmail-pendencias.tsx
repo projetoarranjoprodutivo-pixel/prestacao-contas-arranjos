@@ -34,6 +34,13 @@ export function RevisaoGmailPendencias({consultas, associacao, competencias, ids
   useEffect(() => () => requisicao.current?.abort(), []);
   const piloto = competencias.length > 0 && envio.destinatarios.length > 0;
   const achados = resultado?.candidatos ?? [];
+  const grupos = new Map<string, CandidatoGmail[]>();
+  for (const item of achados) {
+    const grupo = item.competencia + " · " + item.associacao;
+    const itens = grupos.get(grupo);
+    if (itens) itens.push(item);
+    else grupos.set(grupo, [item]);
+  }
   const retidos = new Set([...achados.map(a => a.colaboradorId), ...idsSemConsulta]);
   const bloqueados = piloto ? envio.destinatarios.flatMap((item, i) =>
     item.colaboradorId !== undefined && retidos.has(item.colaboradorId) && !revisados.includes(item.colaboradorId) ? [i] : []) : [];
@@ -136,7 +143,7 @@ export function RevisaoGmailPendencias({consultas, associacao, competencias, ids
         {(resultado || (piloto && consultas.length === 0)) && <div className="space-y-3" aria-live="polite">
           {resultado && <p className="font-semibold">{achados.length ? achados.length + " anexo(s) para conferência." : "Nenhum anexo identificado nesta consulta."} Não encontrar um anexo não comprova que o documento não foi recebido.</p>}
           {resultado?.parcial && <p className="font-semibold text-amber-900">Consulta incompleta. Não use a lista como confirmação de ausência. {falhas.length ? "Lotes incompletos: " + falhas.join(", ") : "A consulta não cobriu todo o recorte."}</p>}
-          {achados.map((item, i) => <div className="rounded-lg border border-amber-200 bg-amber-50 p-3"
+          {Array.from(grupos, ([titulo, itens]) => <details key={titulo} className="rounded-lg border p-2"><summary className="cursor-pointer font-bold">{titulo} · {itens.length} sugestão(ões)</summary><div className="mt-2 space-y-2">{itens.map((item, i) => <div className="rounded-lg border border-amber-200 bg-amber-50 p-3"
             key={item.colaboradorId + "-" + item.emailId + "-" + i}>
             <p className="font-bold">{item.associacao} · {item.competencia} · {item.nome} · {item.tipo === "nota" ? "Nota fiscal" : "Relatório"}</p>
             <p className="break-words">{item.arquivo}</p>
@@ -145,7 +152,7 @@ export function RevisaoGmailPendencias({consultas, associacao, competencias, ids
               href={"https://mail.google.com/mail/u/?authuser=" + encodeURIComponent(caixa) + "#all/" + item.emailId}>
               Abrir no Gmail · {new Date(item.recebidoEm).toLocaleDateString("pt-BR", {timeZone: "America/Sao_Paulo"})}
             </a>
-          </div>)}
+          </div>)}</div></details>)}
           {!!retidos.size && <div className="space-y-2">
             <p>{idsSemConsulta.length > 0 && "E-mails compartilhados ou fora do padrão aceito também exigem conferência manual. "}Os nomes abaixo não entram no envio até você confirmar a decisão:</p>
             {envio.destinatarios.filter(d => d.colaboradorId !== undefined && retidos.has(d.colaboradorId)).map(d => {
