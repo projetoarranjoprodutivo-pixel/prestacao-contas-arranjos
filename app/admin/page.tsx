@@ -483,7 +483,7 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
       semEmail={destinatariosEnvio.length-mensagensEnvio.length} consulta={consultaGmail}
       associacao={associacaoPendencias} competencia={competenciaRevisaoGmail} idsSemConsulta={idsSemConsultaGmail}
       limiteExcedido={limiteRevisaoGmail} configurado={!!(bancoGmail && idGmail && segredoGmail)}/>
-      : admin && <EnviarPendencias contas={contasEnvio} comprovante={comprovanteEnvio}
+      : admin && <EnviarPendencias key={comprovanteEnvio} contas={contasEnvio} comprovante={comprovanteEnvio}
       destinatarios={mensagensEnvio.map(({nome,destinatario})=>({nome,destinatario}))}
       semEmail={destinatariosEnvio.length-mensagensEnvio.length}/>}<PendentesUnificados prestacoesPendentes={pendentesPrestacao} notasPendentes={notasServicoPendentes} esperados={colaboradoresEsperados} associacoes={associacoesAtivas} associacaoSelecionada={params.associacaoPendencias} colaboradorSelecionado={params.colaboradorPendencias} situacaoSelecionada={params.situacaoPendencias} cadastroColaboradores={usuarios} pendenciasEmail={pendenciasEmail} queryCompetencias={queryCompetencias}
       obterPrestacaoId={(u,mes)=>prestacoesPorCompetencia.get(chavePrestacaoPendencia(u.authUserId,mes,u.associacao))}

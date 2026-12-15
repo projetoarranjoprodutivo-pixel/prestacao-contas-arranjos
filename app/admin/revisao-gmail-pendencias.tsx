@@ -22,6 +22,8 @@ const mensagens: Record<string, string> = {
 export function RevisaoGmailPendencias({consulta, associacao, competencia, idsSemConsulta,
   limiteExcedido, configurado, ...envio}: Props) {
   const [buscando, setBuscando] = useState(false);
+  const [enviando, setEnviando] = useState(false);
+  const [versaoRevisao, setVersaoRevisao] = useState(0);
   const [resultado, setResultado] = useState<{candidatos: CandidatoGmail[]; parcial: boolean} | null>(null);
   const [estado, setEstado] = useState("");
   const [revisados, setRevisados] = useState<number[]>([]);
@@ -33,6 +35,8 @@ export function RevisaoGmailPendencias({consulta, associacao, competencia, idsSe
     item.colaboradorId !== undefined && retidos.has(item.colaboradorId) && !revisados.includes(item.colaboradorId) ? [i] : []) : [];
 
   async function buscar() {
+    if (enviando || buscando) return;
+    setVersaoRevisao(v => v + 1);
     setBuscando(true);
     setEstado("");
     setResultado(null);
@@ -67,12 +71,12 @@ export function RevisaoGmailPendencias({consulta, associacao, competencia, idsSe
         </a>
         {!configurado && <p>O Gmail não está configurado neste ambiente.</p>}
         {limiteExcedido && <p>O piloto consulta até 30 colaboradores por vez. Use o filtro por colaborador.</p>}
-        {piloto && !!consulta && <button type="button" disabled={buscando}
+        {piloto && !!consulta && <button type="button" disabled={buscando || enviando}
           className="block rounded-lg bg-emerald-800 px-4 py-2 font-bold text-white disabled:opacity-50"
           onClick={buscar}>{buscando ? "Consultando…" : "Consultar anexos"}</button>}
         {estado && <p role="status" className="font-semibold text-amber-900">{mensagens[estado]}</p>}
         {piloto && (!!estado || !configurado) && <label className="flex items-start gap-2 font-semibold">
-          <input type="checkbox" checked={conferenciaManual} onChange={e => setConferenciaManual(e.target.checked)}/>
+          <input type="checkbox" disabled={enviando || buscando} checked={conferenciaManual} onChange={e => { setConferenciaManual(e.target.checked); setVersaoRevisao(v => v + 1); }}/>
           Já conferi manualmente no Gmail os documentos deste filtro e posso revisar a lista de cobranças.
         </label>}
         {resultado && <div className="space-y-3" aria-live="polite">
@@ -93,8 +97,9 @@ export function RevisaoGmailPendencias({consulta, associacao, competencia, idsSe
             {envio.destinatarios.filter(d => d.colaboradorId !== undefined && retidos.has(d.colaboradorId)).map(d => {
               const id = d.colaboradorId!;
               return <label key={id} className="flex items-start gap-2">
-                <input type="checkbox" checked={revisados.includes(id)} onChange={e => {
+                <input type="checkbox" disabled={enviando || buscando} checked={revisados.includes(id)} onChange={e => {
                   setRevisados(v => e.target.checked ? [...v, id] : v.filter(item => item !== id));
+                  setVersaoRevisao(v => v + 1);
                 }}/>
                 Conferi a documentação e decidi manter a cobrança de {d.nome}.
               </label>;
@@ -103,7 +108,7 @@ export function RevisaoGmailPendencias({consulta, associacao, competencia, idsSe
         </div>}
       </div>
     </details>
-    <EnviarPendencias key={bloqueados.join() + ":" + String(!!resultado)} {...envio} bloqueados={bloqueados}
-      exigeConsulta={piloto && !conferenciaManual && (!resultado || resultado.parcial)}/>
+    <EnviarPendencias {...envio} bloqueados={bloqueados} aoEnviar={setEnviando} versaoRevisao={versaoRevisao}
+      exigeConsulta={buscando || (piloto && !conferenciaManual && (!resultado || resultado.parcial))}/>
   </>;
 }
