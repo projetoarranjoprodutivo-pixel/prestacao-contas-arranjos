@@ -35,13 +35,13 @@ const saidas = [
   { data: '2026-10-15', descricao: 'PIX ENVIADO Outra Empresa', centavos: 400_000, documento: extratos[0], lancamento: 'l1', pagina: 2 },
   { data: '2026-10-17', descricao: 'PIX ENVIADO Fornecedor Externo', centavos: 40_000, documento: extratos[0], lancamento: 'l2', pagina: 3 },
 ];
-function render(estados) {
+function render(estados, props = dados) {
   let indice = 0;
   const react = { useState: inicial => [estados[indice++] ?? inicial, () => {}], useMemo: computar => computar(), useRef: inicial => ({ current: inicial }) };
   const { default: Conferencia } = carregar('app/admin/conferencia-extratos/conferencia.tsx', {
     react, '@/lib/conferencia-extratos': biblioteca,
   });
-  return renderToStaticMarkup(React.createElement(Conferencia, dados));
+  return renderToStaticMarkup(React.createElement(Conferencia, props));
 }
 
 const inicial = render([]);
@@ -70,7 +70,19 @@ assert.match(unica, /Vincular sugestão/);
 assert.match(unica, /Escolher outra nota/);
 assert.match(unica, /key=nota-revisao/);
 assert.doesNotMatch(render([todas, [saidas[0]], '', false, true]), /Vincular sugestão/);
-assert.doesNotMatch(render([extratos[0].key, [candidata], '', false, true]), /Vincular sugestão/);
-const duplicada = { ...candidata, descricao: 'PIX ENVIADO Serviço Exemplo', centavos: 500_000 };
-assert.doesNotMatch(render([todas, [duplicada], '', false, true]), /Vincular sugestão/);
-console.log('OK: ação rápida somente para sugestão inequívoca com escopo completo; nota e opção manual continuam visíveis.');
+const selecionado = render([extratos[0].key, [candidata], '', false, true]);
+assert.match(selecionado, /Vincular sugestão/);
+assert.match(selecionado, /Resultados apenas do extrato selecionado/);
+const duplicada = { ...candidata, descricao: 'PIX ENVIADO Serviço Exemplo 11.222.333/0001-81', centavos: 500_000 };
+const alertaDuplicada = render([todas, [duplicada], '', false, true]);
+assert.doesNotMatch(alertaDuplicada, /Vincular sugestão/);
+assert.match(alertaDuplicada, /Possível nota duplicada. Confira antes de vincular/);
+console.log('OK: ação rápida somente para sugestão inequívoca inclusive no extrato selecionado; nota e opção manual continuam visíveis.');
+const exemplo = render([extratos[0].key, [{...saidas[0], data: '2026-03-18', descricao: 'PIX ENVIADO Prestador Fictício', centavos: 520_000}], '', false, true], {
+  ...dados, inicio: '2026-03', fim: '2026-03', extratos: [extratos[0]],
+  notas: [{ key: 'nota-marco-ficticia', nome: 'Nota de teste', numero: '123', prestador: 'Prestador Fictício', competencia: '2026-03', centavos: 520_000 }],
+});
+assert.match(exemplo, /18\/03\/2026/);
+assert.match(exemplo, /5\.200,00/);
+assert.match(exemplo, /key=nota-marco-ficticia/);
+assert.match(exemplo, /Vincular sugestão/);

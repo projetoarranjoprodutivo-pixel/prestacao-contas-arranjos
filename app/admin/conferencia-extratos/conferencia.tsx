@@ -267,9 +267,10 @@ export default function Conferencia({associacao, inicio, fim, extratos, notas}: 
         const manual = vinculoDoDebito(saida);
         const notaManual = manual ? notaPorChave.get(manual.nota) : undefined;
         const {situacao, candidatas, mesmoMes} = conciliacao.lancamentos[indice];
-        const candidataUnica = !manual && !selecaoParcial && situacao === "vinculada" && candidatas.length === 1
-          && !notasPossivelmenteDuplicadas.has(candidatas[0].key) ? candidatas[0] : undefined;
-        const rotulo = manual ? "Vínculo manual" : situacao === "vinculada" ? "Sugestão: favorecido, valor e competência conferem"
+        const possivelDuplicidade = candidatas.some(nota => notasPossivelmenteDuplicadas.has(nota.key));
+        const candidataUnica = !manual && situacao === "vinculada" && candidatas.length === 1
+          && !possivelDuplicidade ? candidatas[0] : undefined;
+        const rotulo = manual ? "Vínculo manual" : situacao === "vinculada" ? possivelDuplicidade ? "Possível nota duplicada. Confira antes de vincular" : "Sugestão: favorecido, valor e competência conferem"
           : situacao === "revisar" ? mesmoMes ? "Mais de uma correspondência possível" : "Competência diferente. Conferir"
           : situacao === "sem-identificacao" ? "Mesmo valor, favorecido sem correspondência"
           : "Nenhuma nota com esse valor";
