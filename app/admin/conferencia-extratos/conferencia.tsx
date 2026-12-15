@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { conciliarSaidas, lerSaidas, localizarPossiveisDuplicidades, type NotaParaConferencia, type Saida } from "@/lib/conferencia-extratos";
 
 type Documento = {key: string; nome: string};
@@ -39,7 +39,9 @@ export default function Conferencia({associacao, inicio, fim, extratos, notas}: 
   const [editar, setEditar] = useState<number | null>(null);
   const [notaEscolhida, setNotaEscolhida] = useState("");
   const [gravando, setGravando] = useState(false);
+  const enviando = useRef(false);
   const [mensagemVinculo, setMensagemVinculo] = useState("");
+  const [retornoRapido, setRetornoRapido] = useState<{indice: number; mensagem: string} | null>(null);
 
   async function carregarVinculos(signal?: AbortSignal): Promise<Vinculo[]> {
     const resposta = await fetch(endpoint + "?associacao=" + encodeURIComponent(associacao), {signal});
@@ -47,31 +49,39 @@ export default function Conferencia({associacao, inicio, fim, extratos, notas}: 
     return resposta.json();
   }
 
-  async function gravarVinculo(nota: string | null) {
-    if (editar === null) return;
-    const {documento, lancamento, centavos} = debitos[editar];
+  async function gravarVinculo(nota: string | null, indice = editar, somenteNovo = false) {
+    if (indice === null || enviando.current || !debitos[indice]) return;
+    const {documento, lancamento, centavos} = debitos[indice];
+    enviando.current = true;
+    setRetornoRapido(somenteNovo ? {indice, mensagem: "Vinculando…"} : null);
     setGravando(true);
     setMensagemVinculo("");
     try {
       const resposta = await fetch(endpoint, {
         method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({associacao, extrato: documento.key, lancamento, nota, centavos}),
+        body: JSON.stringify({associacao, extrato: documento.key, lancamento, nota, centavos, somenteNovo}),
       });
       if (!resposta.ok) {
         const dados = await resposta.json().catch(() => null) as {message?: string} | null;
+        if (resposta.status === 409) await carregarVinculos().then(setVinculos).catch(() => {});
         throw new Error(dados?.message || "Não foi possível salvar o vínculo.");
       }
       setVinculos(await carregarVinculos());
       setEditar(null);
-      setMensagemVinculo(nota ? "Vínculo salvo." : "Vínculo removido.");
+      if (somenteNovo) setRetornoRapido({indice, mensagem: "Nota vinculada."});
+      else setMensagemVinculo(nota ? "Vínculo salvo." : "Vínculo removido.");
     } catch (erro) {
-      setMensagemVinculo(erro instanceof Error ? erro.message : "Falha ao salvar o vínculo.");
+      const mensagem = erro instanceof Error ? erro.message : "Falha ao salvar o vínculo.";
+      if (somenteNovo) setRetornoRapido({indice, mensagem});
+      else setMensagemVinculo(mensagem);
     } finally {
+      enviando.current = false;
       setGravando(false);
     }
   }
 
   async function ler() {
+    setRetornoRapido(null);
     setOcupado(true);
     setEditar(null);
     setMensagemVinculo("");
@@ -145,6 +155,7 @@ export default function Conferencia({associacao, inicio, fim, extratos, notas}: 
     notas.filter(nota => !valoresVinculados.has(nota.key)),
   ), [saidas, notas, vinculosPorExtrato, valoresVinculados]);
   const duplicidades = useMemo(() => localizarPossiveisDuplicidades(notas), [notas]);
+  const notasPossivelmenteDuplicadas = useMemo(() => new Set(duplicidades.flatMap(grupo => grupo.notas.map(nota => nota.key))), [duplicidades]);
   const pagamentosParaRevisar = lido ? debitos.flatMap((saida, indice) => {
     if (vinculoDoDebito(saida)) return [];
     const resultado = conciliacao.lancamentos[indice];
@@ -174,7 +185,7 @@ export default function Conferencia({associacao, inicio, fim, extratos, notas}: 
   const cabecalho = "bg-slate-100 text-left";
   return <section className="space-y-5 rounded-xl border bg-white p-4">
     <div className="flex flex-wrap items-end gap-3">
-      <label className="grid gap-1 text-sm font-bold">EXTRATO BANCÁRIO<select value={extrato} disabled={ocupado || gravando} onChange={evento => {escolher(evento.target.value); setEditar(null); setMensagemVinculo(""); setSaidas(null); setLido(false); avisar("");}} className="max-w-full rounded-lg border bg-white p-2">
+      <label className="grid gap-1 text-sm font-bold">EXTRATO BANCÁRIO<select value={extrato} disabled={ocupado || gravando} onChange={evento => {escolher(evento.target.value); setRetornoRapido(null); setEditar(null); setMensagemVinculo(""); setSaidas(null); setLido(false); avisar("");}} className="max-w-full rounded-lg border bg-white p-2">
         {!extratos.length && <option value="">Nenhum extrato cadastrado</option>}
         {extratos.length > 1 && <option value={TODOS_EXTRATOS}>Todos os extratos ({extratos.length})</option>}
         {extratos.map(item => <option key={item.key} value={item.key}>{item.nome}</option>)}
@@ -256,11 +267,16 @@ export default function Conferencia({associacao, inicio, fim, extratos, notas}: 
         const manual = vinculoDoDebito(saida);
         const notaManual = manual ? notaPorChave.get(manual.nota) : undefined;
         const {situacao, candidatas, mesmoMes} = conciliacao.lancamentos[indice];
-        const rotulo = manual ? "Vínculo manual" : situacao === "vinculada" ? "Sugestão: favorecido, valor e competência conferem"
+        const possivelDuplicidade = candidatas.some(nota => notasPossivelmenteDuplicadas.has(nota.key));
+        const candidataUnica = !manual && situacao === "vinculada" && candidatas.length === 1
+          && !possivelDuplicidade ? candidatas[0] : undefined;
+        const rotulo = manual ? "Vínculo manual" : situacao === "vinculada" ? possivelDuplicidade ? "Possível nota duplicada. Confira antes de vincular" : "Sugestão: favorecido, valor e competência conferem"
           : situacao === "revisar" ? mesmoMes ? "Mais de uma correspondência possível" : "Competência diferente. Conferir"
           : situacao === "sem-identificacao" ? "Mesmo valor, favorecido sem correspondência"
           : "Nenhuma nota com esse valor";
-        return <tr id={`debito-${indice}`} key={JSON.stringify([saida.documento.key, saida.lancamento])} className="border-b"><td className="whitespace-nowrap p-2">{saida.data.split("-").reverse().join("/")}</td><td className="p-2">{saida.descricao || "—"}</td>{todos && <td className="p-2"><a href={href(saida.documento.key, saida.pagina)} target="_blank" rel="noreferrer" className="text-emerald-900 underline">{saida.documento.nome}</a></td>}<td className="whitespace-nowrap p-2">{reais(saida.centavos)}</td><td className="p-2"><span className="block font-semibold">{rotulo}</span>{manual && !notaManual && <a className={link} href={href(manual.nota)} target="_blank" rel="noreferrer">Abrir nota fora do período selecionado</a>}{(manual ? notaManual ? [notaManual] : [] : candidatas).map(nota => <a key={nota.key} href={href(nota.key)} target="_blank" rel="noreferrer" className="block text-emerald-900 underline">{nota.numero || nota.nome} {nota.prestador} · {nota.competencia}</a>)}<button type="button" disabled={gravando} onClick={() => {setEditar(indice); setNotaEscolhida(manual?.nota || ""); setMensagemVinculo(""); document.getElementById("vincular-lancamento")?.scrollIntoView({block:"nearest"});}} className="mt-1 text-sm font-semibold text-emerald-800 underline">{manual ? "Editar vínculo" : "Vincular nota"}</button></td></tr>;
+        return <tr id={`debito-${indice}`} key={JSON.stringify([saida.documento.key, saida.lancamento])} className="border-b"><td className="whitespace-nowrap p-2">{saida.data.split("-").reverse().join("/")}</td><td className="p-2">{saida.descricao || "—"}</td>{todos && <td className="p-2"><a href={href(saida.documento.key, saida.pagina)} target="_blank" rel="noreferrer" className="text-emerald-900 underline">{saida.documento.nome}</a></td>}<td className="whitespace-nowrap p-2">{reais(saida.centavos)}</td><td className="p-2"><span className="block font-semibold">{rotulo}</span>{manual && !notaManual && <a className={link} href={href(manual.nota)} target="_blank" rel="noreferrer">Abrir nota fora do período selecionado</a>}{(manual ? notaManual ? [notaManual] : [] : candidatas).map(nota => <a key={nota.key} href={href(nota.key)} target="_blank" rel="noreferrer" className="block text-emerald-900 underline">{nota.numero || nota.nome} {nota.prestador} · {nota.competencia}</a>)}<div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+          {candidataUnica && <button type="button" disabled={gravando} onClick={() => void gravarVinculo(candidataUnica.key, indice, true)} className="min-h-11 rounded-md bg-emerald-800 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">Vincular sugestão</button>}
+          <button type="button" disabled={gravando} onClick={() => {setEditar(indice); setNotaEscolhida(manual?.nota || (candidatas.length === 1 && saldoDisponivel(candidatas[0]) >= saida.centavos ? candidatas[0].key : "")); setMensagemVinculo(""); document.getElementById("vincular-lancamento")?.scrollIntoView({block:"nearest"});}} className="min-h-11 text-sm font-semibold text-emerald-800 underline">{manual ? "Editar vínculo" : candidataUnica ? "Escolher outra nota" : "Escolher nota"}</button></div>{retornoRapido?.indice === indice && <p role="status" className="mt-1 text-sm font-semibold">{retornoRapido.mensagem}</p>}</td></tr>;
       })}
     </tbody></table></div>}
     <div className="overflow-x-auto"><h2 className="mb-2 font-bold">NOTAS FISCAIS DO PERÍODO</h2>{notas.length ? <table className="w-full text-sm"><thead className={cabecalho}><tr><th className="p-2">Nota</th><th className="p-2">Prestador</th><th className="p-2">Valor registrado</th><th className="p-2">Conferência</th></tr></thead><tbody>{notas.map(nota => <tr className="border-b" key={nota.key}><td className="p-2"><a className="text-emerald-900 underline" href={href(nota.key)} target="_blank" rel="noreferrer">{nota.numero || nota.nome}</a></td><td className="p-2">{nota.prestador || "—"}</td><td className="p-2">{nota.centavos === null ? "Não informado" : reais(nota.centavos)}</td><td className="p-2">{!lido ? "Aguardando leitura" : valoresVinculados.has(nota.key) && nota.centavos !== null ? `Vinculado: ${reais(valoresVinculados.get(nota.key) ?? 0)} · Falta: ${reais(nota.centavos - (valoresVinculados.get(nota.key) ?? 0))}` : nota.centavos === null ? "Conferir valor da nota" : conciliacao.vinculadas.has(nota.key) ? "Correspondência sugerida" : conciliacao.paraRevisar.has(nota.key) ? "Revisar correspondência" : "Sem lançamento identificado"}</td></tr>)}</tbody></table> : <p className="text-sm">Nenhuma nota cadastrada neste período.</p>}</div>
