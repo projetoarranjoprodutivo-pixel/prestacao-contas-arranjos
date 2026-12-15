@@ -1,13 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { conciliarSaidas, lerSaidas, type NotaConciliacao, type Saida } from "@/lib/conferencia-extratos";
+import { conciliarSaidas, lerSaidas, localizarPossiveisDuplicidades, type NotaParaConferencia, type Saida } from "@/lib/conferencia-extratos";
 
 type Documento = {key: string; nome: string};
 type Debito = Saida & {documento: Documento; lancamento: string};
 const TODOS_EXTRATOS = "__todos_extratos__";
 
-type Nota = NotaConciliacao & {numero: string};
+type Nota = NotaParaConferencia;
 type Vinculo = {extrato: string; lancamento: string; nota: string; centavos: number};
 const endpoint = "/api/admin/conferencia-extratos/vinculos";
 
@@ -23,10 +23,12 @@ function identificarLancamentos(saidas: Saida[]) {
 
 const moeda = new Intl.NumberFormat("pt-BR", {style: "currency", currency: "BRL"});
 const reais = (centavos: number) => moeda.format(centavos / 100);
-const href = (key: string) => "/api/admin/documentos-associacao/arquivo?key=" + encodeURIComponent(key);
+const href = (key: string, pagina?: number) => "/api/admin/documentos-associacao/arquivo?key=" + encodeURIComponent(key) + (pagina ? "#page=" + pagina : "");
+const dataBR = (data: string) => data.split("-").reverse().join("/");
+const link = "font-semibold text-emerald-900 underline";
 
 export default function Conferencia({associacao, inicio, fim, extratos, notas}: {associacao: string; inicio: string; fim: string; extratos: Documento[]; notas: Nota[]}) {
-  const [extrato, escolher] = useState(extratos[0]?.key || "");
+  const [extrato, escolher] = useState(extratos.length > 1 ? TODOS_EXTRATOS : extratos[0]?.key || "");
   const [saidas, setSaidas] = useState<Debito[] | null>(null);
   const [mensagem, avisar] = useState("");
   const [ocupado, setOcupado] = useState(false);
@@ -142,6 +144,26 @@ export default function Conferencia({associacao, inicio, fim, extratos, notas}: 
     (saidas ?? []).map(saida => vinculosPorExtrato.get(saida.documento.key)?.has(saida.lancamento) ? {...saida, centavos: 0} : saida),
     notas.filter(nota => !valoresVinculados.has(nota.key)),
   ), [saidas, notas, vinculosPorExtrato, valoresVinculados]);
+  const duplicidades = useMemo(() => localizarPossiveisDuplicidades(notas), [notas]);
+  const pagamentosParaRevisar = lido ? debitos.flatMap((saida, indice) => {
+    if (vinculoDoDebito(saida)) return [];
+    const resultado = conciliacao.lancamentos[indice];
+    return resultado.situacao !== "vinculada" ? [{saida, indice, resultado}] : [];
+  }) : [];
+  const origensPorNota = new Map<string, {saida: Debito; indice: number}[]>();
+  for (const {saida, indice, resultado} of pagamentosParaRevisar) {
+    for (const nota of resultado.candidatas) {
+      const origens = origensPorNota.get(nota.key) ?? [];
+      origens.push({saida, indice});
+      origensPorNota.set(nota.key, origens);
+    }
+  }
+  const notasParaRevisar = lido ? notas.filter(nota => {
+    if (nota.centavos === null) return true;
+    const manual = valoresVinculados.get(nota.key);
+    return manual === undefined ? !conciliacao.vinculadas.has(nota.key) : manual !== nota.centavos;
+  }) : [];
+  const selecaoParcial = selecionados.length < extratos.length;
   const notaPorChave = useMemo(() => new Map(notas.map(nota => [nota.key, nota])), [notas]);
   const emEdicao = editar === null ? undefined : vinculoDoDebito(debitos[editar]);
   const valorEdicao = editar === null ? 0 : debitos[editar].centavos;
@@ -164,9 +186,56 @@ export default function Conferencia({associacao, inicio, fim, extratos, notas}: 
     {progresso && <p role="status" className="text-sm">{progresso}</p>}
     {mensagem && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm">{mensagem}</p>}
     <dl className="grid gap-3 sm:grid-cols-3">
-      {[["Saídas identificadas", debitos.length ? reais(totalDebitos) : "—"], ["Valor das notas cadastradas", reais(totalNotas)], ["Diferença (saídas − notas)", debitos.length ? reais(totalDebitos - totalNotas) : "—"]].map(([titulo, valor]) => <div key={titulo} className="rounded-lg bg-emerald-50 p-3"><dt className="text-sm">{titulo}</dt><dd className="text-xl font-black">{valor}</dd></div>)}
+      {[["Saídas identificadas", lido ? reais(totalDebitos) : "—"], ["Valor das notas cadastradas", reais(totalNotas)], ["Diferença (saídas − notas)", lido ? reais(totalDebitos - totalNotas) : "—"]].map(([titulo, valor]) => <div key={titulo} className="rounded-lg bg-emerald-50 p-3"><dt className="text-sm">{titulo}</dt><dd className="text-xl font-black">{valor}</dd></div>)}
     </dl>
-    <p className="text-sm text-slate-700">A conferência cruza favorecido, valor e competência. Pagamentos em outro mês e casos com mais de uma correspondência ficam para revisão.</p>
+    <p className="text-sm text-slate-700">A conferência sugere correspondências por favorecido, valor e competência. Só o vínculo manual confirma a associação entre pagamento e nota. A diferença soma os arquivos do filtro e não comprova falta de documento.</p>
+    <section aria-labelledby="apurar-diferencas" className="space-y-4 rounded-lg border border-slate-200 bg-slate-50 p-3">
+      <h2 id="apurar-diferencas" className="font-bold">APURAR DIFERENÇAS</h2>
+      {!lido && <p className="text-sm">{extratos.length ? "Confira os extratos para identificar pagamentos e notas a revisar." : "Sem extratos cadastrados neste período; não é possível verificar os pagamentos."}</p>}
+      {lido && selecaoParcial && <p role="status" className="rounded bg-amber-50 p-2 text-sm">Resultados apenas do extrato selecionado. Selecione todos os extratos para revisar o período completo.</p>}
+      {lido && <>
+        <details open className="rounded border bg-white p-3">
+          <summary className="cursor-pointer font-semibold">Pagamentos sem nota identificada ou a revisar ({pagamentosParaRevisar.length})</summary>
+          {!pagamentosParaRevisar.length && <p className="mt-2 text-sm">Nenhum pagamento a revisar nos extratos lidos.</p>}
+          <ul className="divide-y text-sm">{pagamentosParaRevisar.map(({saida, indice, resultado}) =>
+            <li key={indice} className="space-y-1 py-2">
+              <p className="break-words">{dataBR(saida.data)} · {saida.descricao || "Lançamento sem descrição"} · <strong>{reais(saida.centavos)}</strong></p>
+              <p>{resultado.situacao === "revisar" ? "Correspondência possível; conferir" : resultado.situacao === "sem-identificacao" ? "Há notas com o mesmo valor, mas sem correspondência suficiente" : "Nenhuma nota com esse valor no período"}</p>
+              <div className="flex flex-wrap gap-x-3">
+                <a className={link} href={href(saida.documento.key, saida.pagina)} target="_blank" rel="noreferrer">Abrir extrato{saida.pagina ? ` (p. ${saida.pagina})` : ""}</a>
+                <a className={link} href={`#debito-${indice}`}>Ver lançamento</a>
+                {resultado.candidatas.map(nota => <a key={nota.key} className={link} href={href(nota.key)} target="_blank" rel="noreferrer">Abrir nota {nota.numero || nota.nome} · {nota.competencia}</a>)}
+              </div>
+            </li>
+          )}</ul>
+        </details>
+        <details open className="rounded border bg-white p-3">
+          <summary className="cursor-pointer font-semibold">Notas sem pagamento identificado ou a revisar ({notasParaRevisar.length})</summary>
+          {!notasParaRevisar.length && <p className="mt-2 text-sm">Nenhuma nota a revisar no filtro aplicado.</p>}
+          <ul className="divide-y text-sm">{notasParaRevisar.map(nota => {
+            const valorManual = valoresVinculados.get(nota.key);
+            const origens = origensPorNota.get(nota.key) ?? [];
+            return <li key={nota.key} className="space-y-1 py-2">
+              <p><a className={link} href={href(nota.key)} target="_blank" rel="noreferrer">Nota {nota.numero || nota.nome}</a> · {nota.prestador || "Prestador não informado"} · {nota.competencia} · {nota.centavos === null ? "Valor não informado" : reais(nota.centavos)}</p>
+              <p>{nota.centavos === null ? "Conferir valor da nota" : valorManual !== undefined ? `Vínculo manual de ${reais(valorManual)}; saldo ${reais(nota.centavos - valorManual)}` : origens.length ? "Correspondência possível; conferir" : "Nenhum pagamento correspondente nos extratos lidos"}</p>
+              {origens.map(({saida, indice}) => <p key={indice}>
+                <a className={link} href={href(saida.documento.key, saida.pagina)} target="_blank" rel="noreferrer">Abrir extrato{saida.pagina ? ` (p. ${saida.pagina})` : ""}</a>
+                {" · "}<a className={link} href={`#debito-${indice}`}>{dataBR(saida.data)} · {reais(saida.centavos)}</a>
+              </p>)}
+            </li>;
+          })}</ul>
+        </details>
+      </>}
+      <details open className="rounded border bg-white p-3">
+        <summary className="cursor-pointer font-semibold">Possíveis notas duplicadas ({duplicidades.length})</summary>
+        <p className="mt-2 text-sm">Compare os documentos antes de decidir. Nenhuma nota é excluída ou alterada nesta conferência.</p>
+        {!duplicidades.length && <p className="mt-2 text-sm">Nenhum grupo suspeito pelos dados cadastrados no filtro.</p>}
+        <ul className="divide-y text-sm">{duplicidades.map(grupo => <li key={JSON.stringify(grupo.notas.map(nota => nota.key).sort())} className="space-y-1 py-2">
+          <p className="font-semibold">{grupo.motivos.join(" · ")}</p>
+          {grupo.notas.map(nota => <p key={nota.key}><a className={link} href={href(nota.key)} target="_blank" rel="noreferrer">Abrir nota {nota.numero || nota.nome}</a> · {nota.prestador || "Prestador não informado"} · {nota.competencia} · {nota.centavos === null ? "Valor não informado" : reais(nota.centavos)}</p>)}
+        </li>)}</ul>
+      </details>
+    </section>
     {mensagemVinculo && <p role="status" className="text-sm font-semibold">{mensagemVinculo}</p>}
     <div id="vincular-lancamento" />
     {editar !== null && <form onSubmit={evento => {evento.preventDefault(); void gravarVinculo(notaEscolhida);}} className="flex flex-wrap items-end gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
@@ -187,13 +256,13 @@ export default function Conferencia({associacao, inicio, fim, extratos, notas}: 
         const manual = vinculoDoDebito(saida);
         const notaManual = manual ? notaPorChave.get(manual.nota) : undefined;
         const {situacao, candidatas, mesmoMes} = conciliacao.lancamentos[indice];
-        const rotulo = manual ? "Vínculo manual" : situacao === "vinculada" ? "Favorecido, valor e competência conferem"
+        const rotulo = manual ? "Vínculo manual" : situacao === "vinculada" ? "Sugestão: favorecido, valor e competência conferem"
           : situacao === "revisar" ? mesmoMes ? "Mais de uma correspondência possível" : "Competência diferente. Conferir"
           : situacao === "sem-identificacao" ? "Mesmo valor, favorecido sem correspondência"
           : "Nenhuma nota com esse valor";
-        return <tr key={JSON.stringify([saida.documento.key, saida.lancamento])} className="border-b"><td className="whitespace-nowrap p-2">{saida.data.split("-").reverse().join("/")}</td><td className="p-2">{saida.descricao || "—"}</td>{todos && <td className="p-2"><a href={href(saida.documento.key)} target="_blank" rel="noreferrer" className="text-emerald-900 underline">{saida.documento.nome}</a></td>}<td className="whitespace-nowrap p-2">{reais(saida.centavos)}</td><td className="p-2"><span className="block font-semibold">{rotulo}</span>{manual && !notaManual && <span className="block">Nota fora do período selecionado</span>}{(manual ? notaManual ? [notaManual] : [] : candidatas).map(nota => <a key={nota.key} href={href(nota.key)} target="_blank" rel="noreferrer" className="block text-emerald-900 underline">{nota.numero || nota.nome} {nota.prestador} · {nota.competencia}</a>)}<button type="button" disabled={gravando} onClick={() => {setEditar(indice); setNotaEscolhida(manual?.nota || ""); setMensagemVinculo(""); document.getElementById("vincular-lancamento")?.scrollIntoView({block:"nearest"});}} className="mt-1 text-sm font-semibold text-emerald-800 underline">{manual ? "Editar vínculo" : "Vincular nota"}</button></td></tr>;
+        return <tr id={`debito-${indice}`} key={JSON.stringify([saida.documento.key, saida.lancamento])} className="border-b"><td className="whitespace-nowrap p-2">{saida.data.split("-").reverse().join("/")}</td><td className="p-2">{saida.descricao || "—"}</td>{todos && <td className="p-2"><a href={href(saida.documento.key, saida.pagina)} target="_blank" rel="noreferrer" className="text-emerald-900 underline">{saida.documento.nome}</a></td>}<td className="whitespace-nowrap p-2">{reais(saida.centavos)}</td><td className="p-2"><span className="block font-semibold">{rotulo}</span>{manual && !notaManual && <a className={link} href={href(manual.nota)} target="_blank" rel="noreferrer">Abrir nota fora do período selecionado</a>}{(manual ? notaManual ? [notaManual] : [] : candidatas).map(nota => <a key={nota.key} href={href(nota.key)} target="_blank" rel="noreferrer" className="block text-emerald-900 underline">{nota.numero || nota.nome} {nota.prestador} · {nota.competencia}</a>)}<button type="button" disabled={gravando} onClick={() => {setEditar(indice); setNotaEscolhida(manual?.nota || ""); setMensagemVinculo(""); document.getElementById("vincular-lancamento")?.scrollIntoView({block:"nearest"});}} className="mt-1 text-sm font-semibold text-emerald-800 underline">{manual ? "Editar vínculo" : "Vincular nota"}</button></td></tr>;
       })}
     </tbody></table></div>}
-    <div className="overflow-x-auto"><h2 className="mb-2 font-bold">NOTAS FISCAIS DO PERÍODO</h2>{notas.length ? <table className="w-full text-sm"><thead className={cabecalho}><tr><th className="p-2">Nota</th><th className="p-2">Prestador</th><th className="p-2">Valor registrado</th><th className="p-2">Conferência</th></tr></thead><tbody>{notas.map(nota => <tr className="border-b" key={nota.key}><td className="p-2"><a className="text-emerald-900 underline" href={href(nota.key)} target="_blank" rel="noreferrer">{nota.numero || nota.nome}</a></td><td className="p-2">{nota.prestador || "—"}</td><td className="p-2">{nota.centavos === null ? "Não informado" : reais(nota.centavos)}</td><td className="p-2">{!lido ? "Aguardando leitura" : valoresVinculados.has(nota.key) && nota.centavos !== null ? `Vinculado: ${reais(valoresVinculados.get(nota.key) ?? 0)} · Falta: ${reais(nota.centavos - (valoresVinculados.get(nota.key) ?? 0))}` : nota.centavos === null ? "Conferir valor da nota" : conciliacao.vinculadas.has(nota.key) ? "Vinculada ao extrato" : conciliacao.paraRevisar.has(nota.key) ? "Revisar correspondência" : "Sem lançamento identificado"}</td></tr>)}</tbody></table> : <p className="text-sm">Nenhuma nota cadastrada neste período.</p>}</div>
+    <div className="overflow-x-auto"><h2 className="mb-2 font-bold">NOTAS FISCAIS DO PERÍODO</h2>{notas.length ? <table className="w-full text-sm"><thead className={cabecalho}><tr><th className="p-2">Nota</th><th className="p-2">Prestador</th><th className="p-2">Valor registrado</th><th className="p-2">Conferência</th></tr></thead><tbody>{notas.map(nota => <tr className="border-b" key={nota.key}><td className="p-2"><a className="text-emerald-900 underline" href={href(nota.key)} target="_blank" rel="noreferrer">{nota.numero || nota.nome}</a></td><td className="p-2">{nota.prestador || "—"}</td><td className="p-2">{nota.centavos === null ? "Não informado" : reais(nota.centavos)}</td><td className="p-2">{!lido ? "Aguardando leitura" : valoresVinculados.has(nota.key) && nota.centavos !== null ? `Vinculado: ${reais(valoresVinculados.get(nota.key) ?? 0)} · Falta: ${reais(nota.centavos - (valoresVinculados.get(nota.key) ?? 0))}` : nota.centavos === null ? "Conferir valor da nota" : conciliacao.vinculadas.has(nota.key) ? "Correspondência sugerida" : conciliacao.paraRevisar.has(nota.key) ? "Revisar correspondência" : "Sem lançamento identificado"}</td></tr>)}</tbody></table> : <p className="text-sm">Nenhuma nota cadastrada neste período.</p>}</div>
   </section>;
 }

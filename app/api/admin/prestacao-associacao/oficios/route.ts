@@ -9,6 +9,7 @@ import { baseFomento } from "@/lib/fomento-aderes";
 import { numeroMonetario } from "@/lib/moeda";
 import { dadosPrestacaoFinal, type VinculoBancario } from "@/lib/prestacao-final-dados";
 import { anexosDoPacote, termoCadastrado } from "@/lib/prestacao-final-pacote";
+import { montarChecklistPrestacao, type ArquivoChecklist } from "@/lib/prestacao-final-preflight";
 import { modelosPrestacaoFinal, preencherModeloWord } from "@/lib/prestacao-final-word";
 
 export const runtime = "edge";
@@ -17,6 +18,7 @@ const mes = z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/);
 const texto = (max: number) => z.string().trim().max(max).default("");
 const campos = z.object({
   associacao: z.string().min(1).max(200),
+  conferir: z.boolean().default(false),
   inicio: mes, fim: mes,
   tipo: z.enum(["", "Colaboração", "Fomento"]),
   termo: texto(40), processo: texto(60), chamamento: texto(60), oficio: texto(40),
@@ -42,14 +44,14 @@ export async function POST(request: Request) {
 
   try {
     const { DB: banco, ASSETS: arquivos, BUCKET: comprovantes } = env;
-    if (!banco || !arquivos || !comprovantes) throw new Error("Banco, modelos ou comprovantes indisponíveis.");
+    if (!banco || !comprovantes) throw new Error("Banco ou comprovantes indisponíveis.");
     const termo = entrada.data;
     const db = getDb();
     const cadastro = await db.query.associacoes.findFirst({
       where: and(eq(associacoes.nome, termo.associacao), eq(associacoes.ativo, true)),
     });
     if (!cadastro) return Response.json({ message: "Associação não encontrada." }, { status: 404 });
-    const [relatorios, documentos, vinculos, modelos] = await Promise.all([
+    const [relatorios, documentos] = await Promise.all([
       db.select({
         authUserId: prestacoes.authUserId, competencia: prestacoes.competencia,
         atividadesJson: prestacoes.atividadesJson, totalMinutos: prestacoes.totalMinutos,
@@ -59,6 +61,26 @@ export async function POST(request: Request) {
         competencia: documentosAssociacao.competencia, extratosJson: documentosAssociacao.extratosJson,
         notasFiscaisJson: documentosAssociacao.notasFiscaisJson,
       }).from(documentosAssociacao).where(eq(documentosAssociacao.associacao, cadastro.nome)).orderBy(documentosAssociacao.competencia),
+    ]);
+    const base = baseFomento(cadastro.cnpj, cadastro.documentosJson);
+    const baseDoTermo = base && termo.tipo !== "Colaboração" && termo.inicio >= base.inicio && termo.fim <= base.termino &&
+      (!termo.termo || termo.termo.replace(/^0+/, "") === base.numero.replace(/^0+/, "")) ? base : null;
+    const filtro = {
+      ...termo, tipo: termo.tipo || (baseDoTermo ? "Fomento" : "Colaboração"), hashTermo: baseDoTermo?.sha256,
+    };
+    const inventario: ArquivoChecklist[] | undefined = termo.conferir ? [] : undefined;
+    const anexos = anexosDoPacote(cadastro.documentosJson, documentos, relatorios, filtro, inventario);
+    if (inventario) {
+      const resultado = await montarChecklistPrestacao(filtro, inventario, async key => {
+        const arquivo = await comprovantes.get(key, "stream");
+        if (!arquivo) return false;
+        await arquivo.cancel().catch(() => {});
+        return true;
+      });
+      return Response.json(resultado, { headers: { "Cache-Control": "private, no-store" } });
+    }
+    if (!arquivos) throw new Error("Modelos indisponíveis.");
+    const [vinculos, modelos] = await Promise.all([
       vinculosDaAssociacao(banco, cadastro.nome),
       Promise.all(modelosPrestacaoFinal.map(async ([modelo, nome]) => {
         const resposta = await arquivos.fetch(new URL(`/templates/prestacao-final/${modelo}.docx`, request.url));
@@ -66,17 +88,11 @@ export async function POST(request: Request) {
         return { nome, bytes: new Uint8Array(await resposta.arrayBuffer()) };
       })),
     ]);
-    const base = baseFomento(cadastro.cnpj, cadastro.documentosJson);
-    const baseDoTermo = base && termo.tipo !== "Colaboração" && termo.inicio >= base.inicio && termo.fim <= base.termino &&
-      (!termo.termo || termo.termo.replace(/^0+/, "") === base.numero.replace(/^0+/, "")) ? base : null;
-    const { campos: valores, tabelas } = dadosPrestacaoFinal(cadastro, { ...termo, tipo: termo.tipo || (baseDoTermo ? "Fomento" : "Colaboração") }, relatorios, documentos, vinculos, baseDoTermo);
+    const { campos: valores, tabelas } = dadosPrestacaoFinal(cadastro, filtro, relatorios, documentos, vinculos, baseDoTermo);
     const sigla = cadastro.nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9_-]+/g, "-");
     const documentosWord = modelos.map(({ nome, bytes }) => ({
       caminho: `${nome}_${sigla}.docx`, bytes: preencherModeloWord(bytes, valores, tabelas),
     }));
-    const anexos = anexosDoPacote(cadastro.documentosJson, documentos, relatorios, {
-      ...termo, tipo: termo.tipo || (baseDoTermo ? "Fomento" : "Colaboração"), hashTermo: baseDoTermo?.sha256,
-    });
     const lista = [...documentosWord, ...anexos].map(item => {
       if ("bytes" in item) {
         return { caminho: item.caminho, base64: Buffer.from(item.bytes).toString("base64") };
