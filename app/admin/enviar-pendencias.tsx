@@ -7,11 +7,13 @@ type Estado = "enviado" | "falha" | "incerto";
 const principal = "arranjosprodutivos2026@gmail.com";
 const textos = {enviado: "Enviado", falha: "Falhou", incerto: "Sem confirmação"};
 
-export function EnviarPendencias({ contas, destinatarios, comprovante, semEmail }: {
+export function EnviarPendencias({ contas, destinatarios, comprovante, semEmail, bloqueados = [], exigeConsulta = false }: {
   contas: string[];
   destinatarios: Destinatario[];
   comprovante: string;
   semEmail: number;
+  bloqueados?: number[];
+  exigeConsulta?: boolean;
 }) {
   const [conta, setConta] = useState(contas.includes(principal) ? principal : contas[0] ?? "");
   const [resultados, setResultados] = useState<Record<number, Estado>>({});
@@ -20,15 +22,16 @@ export function EnviarPendencias({ contas, destinatarios, comprovante, semEmail 
   const [mensagem, setMensagem] = useState("");
   const [confirmado, setConfirmado] = useState(false);
   const enviados = Object.values(resultados).filter(estado => estado === "enviado").length;
-  const restantes = destinatarios.filter((_, i) => !resultados[i] || resultados[i] === "falha").length;
+  const restantes = destinatarios.filter((_, i) => !bloqueados.includes(i) && (!resultados[i] || resultados[i] === "falha")).length;
 
   async function enviar() {
+    if (exigeConsulta) return;
     setEnviando(true);
     setConfirmado(false);
     setMensagem("");
     try {
       for (let indice = 0; indice < destinatarios.length; indice++) {
-        if (resultados[indice] === "enviado" || resultados[indice] === "incerto") continue;
+        if (bloqueados.includes(indice) || resultados[indice] === "enviado" || resultados[indice] === "incerto") continue;
         setMensagem(`Processando ${indice + 1} de ${destinatarios.length}…`);
         let resposta: Response;
         try {
@@ -86,10 +89,11 @@ export function EnviarPendencias({ contas, destinatarios, comprovante, semEmail 
       <p>{destinatarios.length} colaborador(es) com e-mail válido. {semEmail > 0 && `${semEmail} sem e-mail válido.`}</p>
       {!!destinatarios.length && <ul aria-label="Destinatários" className="max-h-64 overflow-auto divide-y rounded-lg border px-3">
         {destinatarios.map(({nome, destinatario}, indice) =>
-          <li key={indice} className="py-2 text-sm">{nome} · {destinatario}{resultados[indice] && ` · ${textos[resultados[indice]]}`}{motivos[indice] && ` · ${motivos[indice]}`}</li>)}
+          <li key={indice} className="py-2 text-sm">{nome} · {destinatario}{bloqueados.includes(indice) && " · Retido para revisão do Gmail"}{resultados[indice] && ` · ${textos[resultados[indice]]}`}{motivos[indice] && ` · ${motivos[indice]}`}</li>)}
       </ul>}
       <p role="status">{mensagem} {enviados > 0 && `${enviados} enviado(s).`}</p>
-      {conta && restantes > 0 && <div className="grid gap-2">
+      {exigeConsulta && <p>Conclua a consulta de anexos antes de enviar cobranças neste recorte.</p>}
+      {conta && restantes > 0 && !exigeConsulta && <div className="grid gap-2">
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={confirmado} disabled={enviando} onChange={e => setConfirmado(e.target.checked)} />
           Conferi a conta remetente e os destinatários.
