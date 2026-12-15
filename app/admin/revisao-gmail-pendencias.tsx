@@ -66,7 +66,7 @@ export function RevisaoGmailPendencias({consulta, associacao, competencia, idsSe
         {!associacao || !competencia ? <p>Selecione uma associação e apenas um mês nos filtros de Pendências.</p>
           : <p><strong>{associacao} · {competencia.slice(5)}/{competencia.slice(0, 4)}</strong></p>}
         {associacao && competencia && !envio.destinatarios.length && <p>Nenhuma cobrança com e-mail cadastrado neste filtro.</p>}
-        <a className="inline-block font-bold text-emerald-800 underline" href="/api/admin/gmail#consulta-anexos">
+        <a className="inline-block font-bold text-emerald-800 underline" href="/api/admin/gmail#consulta-anexos" target="_blank" rel="noreferrer">
           Gerenciar autorização de leitura
         </a>
         {!configurado && <p>O Gmail não está configurado neste ambiente.</p>}
