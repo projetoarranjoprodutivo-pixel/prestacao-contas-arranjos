@@ -37,7 +37,7 @@ const saidas = [
 ];
 function render(estados) {
   let indice = 0;
-  const react = { useState: inicial => [estados[indice++] ?? inicial, () => {}], useMemo: computar => computar() };
+  const react = { useState: inicial => [estados[indice++] ?? inicial, () => {}], useMemo: computar => computar(), useRef: inicial => ({ current: inicial }) };
   const { default: Conferencia } = carregar('app/admin/conferencia-extratos/conferencia.tsx', {
     react, '@/lib/conferencia-extratos': biblioteca,
   });
@@ -62,3 +62,15 @@ const zerado = render(['extrato-sintetico', [], '', false, true]);
 assert.match(zerado, /Saídas identificadas<\/dt><dd[^>]*>R\$\s0,00</);
 assert.match(zerado, /Pagamentos sem nota identificada ou a revisar \(0\)/);
 console.log('OK: tela Conferência renderiza os três grupos, links, leitura parcial e extrato zerado.');
+
+const todas = '__todos_extratos__';
+const candidata = { ...saidas[0], data: '2026-11-15' };
+const unica = render([todas, [candidata], '', false, true]);
+assert.match(unica, /Vincular sugestão/);
+assert.match(unica, /Escolher outra nota/);
+assert.match(unica, /key=nota-revisao/);
+assert.doesNotMatch(render([todas, [saidas[0]], '', false, true]), /Vincular sugestão/);
+assert.doesNotMatch(render([extratos[0].key, [candidata], '', false, true]), /Vincular sugestão/);
+const duplicada = { ...candidata, descricao: 'PIX ENVIADO Serviço Exemplo', centavos: 500_000 };
+assert.doesNotMatch(render([todas, [duplicada], '', false, true]), /Vincular sugestão/);
+console.log('OK: ação rápida somente para sugestão inequívoca com escopo completo; nota e opção manual continuam visíveis.');
