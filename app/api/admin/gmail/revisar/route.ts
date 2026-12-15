@@ -30,6 +30,9 @@ export async function POST(request: Request) {
   const pedido = await request.json().catch(() => null);
   if (typeof pedido?.consulta !== "string" || pedido.consulta.length > 40_050)
     return responder({estado: "invalido"}, 400);
+  const paginaToken = pedido.paginaToken;
+  if (paginaToken !== undefined && (typeof paginaToken !== "string" || !/^[A-Za-z0-9_+=/.-]{1,512}$/.test(paginaToken)))
+    return responder({estado: "invalido"}, 400);
   const consulta = await validarConsultaGmail(pedido.consulta, admin.userId, segredo);
   if (!consulta) return responder({estado: "expirado"}, 409);
   const emails = [...new Set(consulta.pendencias.map(p => p.email).filter(e => emailDeConsulta.test(e)))];
@@ -61,6 +64,7 @@ export async function POST(request: Request) {
     const q = "has:attachment -in:sent -in:drafts after:" + depois + " before:" + antes +
       " {" + emails.map(email => "from:" + email).join(" ") + "}";
     const qs = new URLSearchParams({q, maxResults: String(limite), fields: "messages(id),nextPageToken"});
+    if (paginaToken) qs.set("pageToken", paginaToken);
     const lista = await fetch(base + "?" + qs, {headers, signal: AbortSignal.timeout(8000)});
     if (!lista.ok) {
       if (lista.status === 401 || lista.status === 403) return responder({estado: "autorizar"}, 409);
@@ -71,7 +75,7 @@ export async function POST(request: Request) {
     const detalhes = new URLSearchParams({format: "full",
       fields: "id,labelIds,internalDate,payload(headers," + camposMIME(4) + ")"});
     const candidatos: CandidatoGmail[] = [];
-    let parcial = !!pagina.nextPageToken;
+    let parcial = false;
     for (let i = 0; i < ids.length; i += 7) {
       const resultados = await Promise.allSettled(ids.slice(i, i + 7).map(async id => {
         const resposta = await fetch(base + "/" + id + "?" + detalhes, {headers, signal: AbortSignal.timeout(8000)});
@@ -89,8 +93,8 @@ export async function POST(request: Request) {
         else parcial = true;
       }
     }
-    return responder({estado: "consultado", candidatos: candidatos.slice(0, 100),
-      parcial: parcial || candidatos.length > 100});
+    return responder({estado: "consultado", candidatos, parcial,
+      proximaPagina: pagina.nextPageToken});
   } catch {
     return responder({estado: "falha"}, 502);
   }

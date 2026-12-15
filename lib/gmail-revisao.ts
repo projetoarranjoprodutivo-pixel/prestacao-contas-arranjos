@@ -26,7 +26,7 @@ export async function validarConsultaGmail(comprovante: string, usuario: string,
     const dados = JSON.parse(Buffer.from(corpo, "base64url").toString("utf8")) as ConsultaGmail;
     if (dados.usuario !== usuario || dados.expira <= Date.now() ||
         !/^20\d{2}-(0[1-9]|1[0-2])$/.test(dados.competencia) ||
-        !dados.associacao || !Array.isArray(dados.pendencias) || dados.pendencias.length > 30) return null;
+        !dados.associacao || !Array.isArray(dados.pendencias) || new Set(dados.pendencias.map(p => p.email)).size > 8) return null;
     return dados;
   } catch {
     return null;
