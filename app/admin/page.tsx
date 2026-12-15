@@ -317,29 +317,42 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
   const comprovanteEnvio = admin && segredoGmail && contasEnvio.length && mensagensEnvio.length
     ? await prepararEnvio(admin.userId, mensagensEnvio, segredoGmail) : "";
   const podeRevisarGmail = aba === "pendencias" && !!admin && isAdminEmail(admin.email);
-  const competenciaRevisaoGmail = competenciasSelecionadas.length === 1 ? mesesEncerrados[0] : undefined;
-  const pilotoGmail = podeRevisarGmail && !!associacaoPendencias && !!competenciaRevisaoGmail;
   const idsSemConsultaGmail: number[] = [];
   const cadastroEmailGmail = new Map<string, number>();
-  if (pilotoGmail) for (const usuario of usuarios) {
+  if (podeRevisarGmail) for (const usuario of usuarios) {
     const email = usuario.email.trim().toLowerCase();
     if (email) cadastroEmailGmail.set(email, (cadastroEmailGmail.get(email) ?? 0) + 1);
   }
-  const pendenciasGmail: PendenciaRevisao[] = [];
-  const limiteRevisaoGmail = pilotoGmail && destinatariosEnvio.length > 30;
-  if (pilotoGmail && !limiteRevisaoGmail && associacaoPendencias) for (const usuario of destinatariosEnvio) {
+  const usuariosGmail = new Map(destinatariosEnvio.map(u => [u.id, u]));
+  const pendenciasPorMesGmail = new Map<string, Map<number, Map<string, PendenciaRevisao>>>();
+  if (podeRevisarGmail) for (const item of pendenciasParaEnvio) {
+    const usuario = usuariosGmail.get(item.colaboradorId);
+    if (!usuario) continue;
     const email = usuario.email.trim().toLowerCase();
     if (!emailDeConsulta.test(email) || cadastroEmailGmail.get(email) !== 1) {
-      idsSemConsultaGmail.push(usuario.id);
+      if (!idsSemConsultaGmail.includes(usuario.id)) idsSemConsultaGmail.push(usuario.id);
       continue;
     }
-    const tipos = [...new Set(pendenciasParaEnvio.filter(item => item.colaboradorId === usuario.id).map(item => item.tipo))];
-    pendenciasGmail.push({id: usuario.id, nome: usuario.nomeCompleto, email, associacao: associacaoPendencias,
-      vinculos: associacoesVinculadas(usuario), tipos});
+    const pessoas = pendenciasPorMesGmail.get(item.competencia) ?? new Map<number, Map<string, PendenciaRevisao>>();
+    pendenciasPorMesGmail.set(item.competencia, pessoas);
+    const associacoes = pessoas.get(usuario.id) ?? new Map<string, PendenciaRevisao>();
+    pessoas.set(usuario.id, associacoes);
+    const alvo = associacoes.get(item.associacao) ?? {id: usuario.id, nome: usuario.nomeCompleto, email,
+      associacao: item.associacao, vinculos: associacoesVinculadas(usuario), tipos: []};
+    if (!alvo.tipos.includes(item.tipo)) alvo.tipos.push(item.tipo);
+    associacoes.set(item.associacao, alvo);
   }
-  const consultaGmail = pilotoGmail && !limiteRevisaoGmail && admin && associacaoPendencias && competenciaRevisaoGmail && bancoGmail && idGmail && segredoGmail
-    ? await prepararConsultaGmail({usuario: admin.userId, competencia: competenciaRevisaoGmail,
-      associacao: associacaoPendencias, pendencias: pendenciasGmail}, segredoGmail) : "";
+  const consultasGmail: {competencia: string; consulta: string}[] = [];
+  if (podeRevisarGmail && admin && bancoGmail && idGmail && segredoGmail)
+    for (const [competencia, pessoas] of [...pendenciasPorMesGmail].sort(([a], [b]) => a.localeCompare(b))) {
+      const alvos = [...pessoas.values()];
+      for (let i = 0; i < alvos.length; i += 8) {
+        const pendencias = alvos.slice(i, i + 8).flatMap(grupo => [...grupo.values()]);
+        consultasGmail.push({competencia, consulta: await prepararConsultaGmail({
+          usuario: admin.userId, competencia, associacao: associacaoPendencias ?? "todas", pendencias,
+        }, segredoGmail)});
+      }
+    }
   const colaboradoresEsperados=aba==="pendencias"?mesesEncerrados.flatMap(competenciaPendente=>usuarios.filter(u=>admitidoNaCompetencia(u,competenciaPendente)).flatMap(u=>associacoesVinculadas(u).map(associacao=>({...u,associacao,competencia:competenciaPendente})))):[];
   const associacaoDocumentos=associacoesAtivas.includes(String(params.associacaoDocumentos||""))?String(params.associacaoDocumentos):"";
   const documentosFiltrados=documentosDasAssociacoes.filter(item=>competenciasSelecionadas.includes(item.competencia)&&(!associacaoDocumentos||item.associacao===associacaoDocumentos));
@@ -480,9 +493,9 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
     {aba==="pendencias"&&<div className="mt-6 space-y-3">{podeRevisarGmail ? <RevisaoGmailPendencias key={queryCompetencias + (associacaoPendencias || "") + (colaboradorPendencias?.id || "")}
       contas={contasEnvio} comprovante={comprovanteEnvio}
       destinatarios={mensagensEnvio.map(({nome,destinatario,colaboradorId})=>({nome,destinatario,colaboradorId}))}
-      semEmail={destinatariosEnvio.length-mensagensEnvio.length} consulta={consultaGmail}
-      associacao={associacaoPendencias} competencia={competenciaRevisaoGmail} idsSemConsulta={idsSemConsultaGmail}
-      limiteExcedido={limiteRevisaoGmail} configurado={!!(bancoGmail && idGmail && segredoGmail)}/>
+      semEmail={destinatariosEnvio.length-mensagensEnvio.length} consultas={consultasGmail}
+      associacao={associacaoPendencias} competencias={mesesEncerrados} idsSemConsulta={idsSemConsultaGmail}
+      configurado={!!(bancoGmail && idGmail && segredoGmail)}/>
       : admin && <EnviarPendencias key={comprovanteEnvio} contas={contasEnvio} comprovante={comprovanteEnvio}
       destinatarios={mensagensEnvio.map(({nome,destinatario})=>({nome,destinatario}))}
       semEmail={destinatariosEnvio.length-mensagensEnvio.length}/>}<PendentesUnificados prestacoesPendentes={pendentesPrestacao} notasPendentes={notasServicoPendentes} esperados={colaboradoresEsperados} associacoes={associacoesAtivas} associacaoSelecionada={params.associacaoPendencias} colaboradorSelecionado={params.colaboradorPendencias} situacaoSelecionada={params.situacaoPendencias} cadastroColaboradores={usuarios} pendenciasEmail={pendenciasEmail} queryCompetencias={queryCompetencias}

@@ -64,7 +64,7 @@ export function competenciasDoAnexo(arquivo: string) {
 export function arquivosDaMensagem(part: AnexoGmail | undefined, nivel = 0): string[] {
   if (!part || nivel > 4 || part.mimeType === "message/rfc822") return [];
   const arquivo = part.filename && (part.body?.size ?? 0) > 0 ? [part.filename.slice(0, 255)] : [];
-  return [...arquivo, ...(part.parts ?? []).slice(0, 40).flatMap(p => arquivosDaMensagem(p, nivel + 1))];
+  return [...arquivo, ...(part.parts ?? []).flatMap(p => arquivosDaMensagem(p, nivel + 1))];
 }
 type Entrada = { id: string; labels?: string[]; from: string; recebidoEm: string; arquivos: string[] };
 export function sugerirAnexos(
@@ -75,11 +75,10 @@ export function sugerirAnexos(
   const email = remetenteDoCabecalho(mensagem.from);
   // Remetentes compartilhados não identificam um colaborador de forma única.
   const pessoas = pendencias.filter(p => p.email === email);
-  if (!email || pessoas.length !== 1) return [];
-  const pessoa = pessoas[0];
+  if (!email || new Set(pessoas.map(p => p.id)).size !== 1) return [];
   const competenciaAno = competencia.slice(0, 4);
   const saida: CandidatoGmail[] = [];
-  for (const arquivo of new Set(mensagem.arquivos)) {
+  for (const pessoa of pessoas) for (const arquivo of new Set(mensagem.arquivos)) {
     const tipo = tipoDoAnexo(arquivo);
     if (!tipo || !pessoa.tipos.includes(tipo)) continue;
     const competencias = competenciasDoAnexo(arquivo);
@@ -93,7 +92,7 @@ export function sugerirAnexos(
       observacoes.push("Associação não identificada no nome do arquivo");
     observacoes.push("Confirme os dados no conteúdo antes de lançar ou cobrar");
     saida.push({colaboradorId: pessoa.id, nome: pessoa.nome, tipo, arquivo, emailId: mensagem.id,
-      recebidoEm: mensagem.recebidoEm, observacao: observacoes.join(". ") + "."});
+      recebidoEm: mensagem.recebidoEm, associacao: pessoa.associacao, competencia, observacao: observacoes.join(". ") + "."});
   }
-  return saida.slice(0, 12);
+  return saida;
 }

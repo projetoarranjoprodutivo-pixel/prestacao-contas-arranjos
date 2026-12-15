@@ -42,3 +42,12 @@ test("filenames aninhados são lidos sem bytes; partes vazias e mensagens anexad
   ]}]}), ["NF.pdf"]);
   assert.deepEqual(competenciasDoAnexo("Relatório Novembro2026.pdf"), ["2026-11"]);
 });
+
+test("o mesmo remetente com múltiplos vínculos conserva associação, competência e tipo", () => {
+  const vinculos = ["ASSOC TESTE", "OUTRA ENTIDADE"];
+  const grupos = [{...pendencia, vinculos}, {...pendencia, vinculos, associacao: "OUTRA ENTIDADE"}];
+  const itens = revisar(["NF_11-2026_OUTRA_ENTIDADE.pdf"], base, grupos);
+  assert.deepEqual(itens.map(({associacao, competencia, tipo}) => [associacao, competencia, tipo]),
+    [["OUTRA ENTIDADE", "2026-11", "nota"]]);
+  assert.equal(revisar(["NF_11-2026.pdf"], base, grupos).length, 2);
+});
