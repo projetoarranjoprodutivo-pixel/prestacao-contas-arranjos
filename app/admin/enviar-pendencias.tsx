@@ -1,34 +1,52 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type Destinatario = { nome: string; destinatario: string };
 type Estado = "enviado" | "falha" | "incerto";
 const principal = "arranjosprodutivos2026@gmail.com";
 const textos = {enviado: "Enviado", falha: "Falhou", incerto: "Sem confirmação"};
 
-export function EnviarPendencias({ contas, destinatarios, comprovante, semEmail }: {
+export function EnviarPendencias({ contas, destinatarios, comprovante, semEmail, bloqueados = [], exigeConsulta = false, aoEnviar, versaoRevisao = 0 }: {
   contas: string[];
   destinatarios: Destinatario[];
   comprovante: string;
   semEmail: number;
+  bloqueados?: number[];
+  exigeConsulta?: boolean;
+  aoEnviar?: (emAndamento: boolean) => void;
+  versaoRevisao?: number;
 }) {
   const [conta, setConta] = useState(contas.includes(principal) ? principal : contas[0] ?? "");
   const [resultados, setResultados] = useState<Record<number, Estado>>({});
   const [motivos, setMotivos] = useState<Record<number, string>>({});
   const [enviando, setEnviando] = useState(false);
   const [mensagem, setMensagem] = useState("");
-  const [confirmado, setConfirmado] = useState(false);
+  const [confirmacao, setConfirmacao] = useState("");
+  const assinaturaRevisao = comprovante.slice(-43) + ":" + versaoRevisao + ":" + bloqueados.join(",");
+  const confirmado = !exigeConsulta && confirmacao === assinaturaRevisao;
+  const emAndamento = useRef(false);
+  const loteAtivo = useRef<{valido: boolean} | null>(null);
+  useEffect(() => {
+    const lote = {valido: true};
+    loteAtivo.current = lote;
+    return () => { lote.valido = false; };
+  }, [comprovante, destinatarios]);
   const enviados = Object.values(resultados).filter(estado => estado === "enviado").length;
-  const restantes = destinatarios.filter((_, i) => !resultados[i] || resultados[i] === "falha").length;
+  const restantes = destinatarios.filter((_, i) => !bloqueados.includes(i) && (!resultados[i] || resultados[i] === "falha")).length;
 
   async function enviar() {
+    const lote = loteAtivo.current;
+    if (!confirmado || exigeConsulta || emAndamento.current || !lote?.valido) return;
+    emAndamento.current = true;
     setEnviando(true);
-    setConfirmado(false);
+    aoEnviar?.(true);
+    setConfirmacao("");
     setMensagem("");
     try {
       for (let indice = 0; indice < destinatarios.length; indice++) {
-        if (resultados[indice] === "enviado" || resultados[indice] === "incerto") continue;
+        if (!lote.valido) return;
+        if (bloqueados.includes(indice) || resultados[indice] === "enviado" || resultados[indice] === "incerto") continue;
         setMensagem(`Processando ${indice + 1} de ${destinatarios.length}…`);
         let resposta: Response;
         try {
@@ -37,11 +55,13 @@ export function EnviarPendencias({ contas, destinatarios, comprovante, semEmail 
             body: JSON.stringify({ comprovante, remetente: conta, indice }),
           });
         } catch {
+          if (!lote.valido) return;
           setResultados(atual => ({...atual, [indice]: "incerto"}));
           setMensagem("Conexão interrompida. Confira a pasta Enviados antes de repetir a mensagem sem confirmação.");
           return;
         }
         const dados = await resposta.json().catch(() => null);
+        if (!lote.valido) return;
         if (dados?.estado === "reconectar") {
           setMensagem("Reconecte a conta remetente e marque “Enviar e-mail no seu nome” na autorização do Google.");
           return;
@@ -65,7 +85,11 @@ export function EnviarPendencias({ contas, destinatarios, comprovante, semEmail 
       }
       setMensagem("Processamento concluído. Confira o resultado de cada mensagem.");
     } finally {
-      setEnviando(false);
+      emAndamento.current = false;
+      if (lote.valido) {
+        setEnviando(false);
+        aoEnviar?.(false);
+      }
     }
   }
 
@@ -78,7 +102,7 @@ export function EnviarPendencias({ contas, destinatarios, comprovante, semEmail 
         Conta remetente
         <select className="w-fit rounded-lg border bg-white p-2" value={conta} disabled={enviando} onChange={e => {
           setConta(e.target.value);
-          setConfirmado(false);
+          setConfirmacao("");
         }}>
           {contas.map(email => <option key={email}>{email}</option>)}
         </select>
@@ -86,12 +110,13 @@ export function EnviarPendencias({ contas, destinatarios, comprovante, semEmail 
       <p>{destinatarios.length} colaborador(es) com e-mail válido. {semEmail > 0 && `${semEmail} sem e-mail válido.`}</p>
       {!!destinatarios.length && <ul aria-label="Destinatários" className="max-h-64 overflow-auto divide-y rounded-lg border px-3">
         {destinatarios.map(({nome, destinatario}, indice) =>
-          <li key={indice} className="py-2 text-sm">{nome} · {destinatario}{resultados[indice] && ` · ${textos[resultados[indice]]}`}{motivos[indice] && ` · ${motivos[indice]}`}</li>)}
+          <li key={indice} className="py-2 text-sm">{nome} · {destinatario}{bloqueados.includes(indice) && " · Retido para revisão do Gmail"}{resultados[indice] && ` · ${textos[resultados[indice]]}`}{motivos[indice] && ` · ${motivos[indice]}`}</li>)}
       </ul>}
       <p role="status">{mensagem} {enviados > 0 && `${enviados} enviado(s).`}</p>
-      {conta && restantes > 0 && <div className="grid gap-2">
+      {exigeConsulta && <p>Conclua a consulta de anexos antes de enviar cobranças neste recorte.</p>}
+      {conta && restantes > 0 && !exigeConsulta && <div className="grid gap-2">
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={confirmado} disabled={enviando} onChange={e => setConfirmado(e.target.checked)} />
+          <input type="checkbox" checked={confirmado} disabled={enviando} onChange={e => setConfirmacao(e.target.checked ? assinaturaRevisao : "")} />
           Conferi a conta remetente e os destinatários.
         </label>
         <button type="button" disabled={enviando || !confirmado} onClick={enviar}

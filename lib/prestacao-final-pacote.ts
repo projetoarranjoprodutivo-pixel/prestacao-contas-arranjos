@@ -1,3 +1,4 @@
+import type { ArquivoChecklist } from "@/lib/prestacao-final-preflight";
 import type { EntradaZip } from "@/lib/zip-prestacao";
 import { categoriaDaNota } from "@/lib/classificacao-notas";
 import { competenciaDaNota, type VinculoNotaServico } from "@/lib/notas-servico";
@@ -44,13 +45,14 @@ function identificarTermo(documentos: Arquivo[], filtro: Filtro) {
 export function anexosDoPacote(
   documentosCadastro: string,
   documentos: { competencia: string; extratosJson: string; notasFiscaisJson: string }[],
-  relatorios: { anexosJson: string }[],
+  relatorios: { anexosJson: string; competencia: string }[],
   filtro: Filtro,
+  inventario?: ArquivoChecklist[],
 ): EntradaZip[] {
   const { inicio, fim } = filtro;
   const dentro = (competencia: string) => competencia >= inicio && competencia <= fim;
   const entradas: EntradaZip[] = [];
-  const chaves = new Set<string>();
+  const chaves = new Map<string, { caminho: string; fotos?: string }>();
   const nomes = new Set<string>();
   function reservarNome(nome: string, pasta?: string) {
     const ponto = nome.lastIndexOf(".");
@@ -64,19 +66,24 @@ export function anexosDoPacote(
     nomes.add(caminho.toLocaleLowerCase("pt-BR"));
     return caminho;
   }
-  function adicionar(arquivo: Arquivo, pasta?: string) {
-    if (chaves.has(arquivo.key)) return;
-    chaves.add(arquivo.key);
+  function adicionar(arquivo: Arquivo, categoria: ArquivoChecklist["categoria"], pasta?: string, de?: string, ate = de) {
+    const existente = chaves.get(arquivo.key);
+    if (existente) {
+      inventario?.push({ key: arquivo.key, ...existente, categoria, inicio: de, fim: ate });
+      return;
+    }
     const nome = nomeSeguro(arquivo.nome || arquivo.key.split("/").at(-1) || "") || "Arquivo";
     const caminho = reservarNome(nome, pasta);
     const pdf = arquivo.tipo === "application/pdf" || /\.pdf$/i.test(nome) || /\.pdf$/i.test(arquivo.key);
     const fotos = pasta === tecnicos && pdf
       ? reservarNome(`Fotos - ${nome.replace(/\.pdf$/i, "")}.pdf`, fisica) : undefined;
+    chaves.set(arquivo.key, { caminho, fotos });
     entradas.push({ caminho, key: arquivo.key, fotos });
+    inventario?.push({ key: arquivo.key, caminho, fotos, categoria, inicio: de, fim: ate });
   }
 
   const termo = identificarTermo(arquivos(documentosCadastro, "associacoes/"), filtro);
-  if (termo) adicionar(termo);
+  if (termo) adicionar(termo, "termo");
   for (const pasta of [fisica, financeira, notas, tecnicos]) {
     entradas.push({ caminho: pasta + "/", bytes: new Uint8Array() });
   }
@@ -84,13 +91,13 @@ export function anexosDoPacote(
     for (const extrato of arquivos(documento.extratosJson, "associacoes-financeiro/")) {
       const de = mesValido(extrato.competenciaInicio) || documento.competencia;
       const ate = mesValido(extrato.competenciaFim) || documento.competencia;
-      if (de <= fim && ate >= inicio) adicionar(extrato, financeira);
+      if (de <= fim && ate >= inicio) adicionar(extrato, "extrato", financeira, de, ate);
     }
     for (const nota of arquivos(documento.notasFiscaisJson, "associacoes-financeiro/")) {
       const emissao = mesValido(nota.dataEmissao?.slice(0, 7));
       const competencia = categoriaDaNota(nota) === "servico"
         ? competenciaDaNota(nota, documento.competencia) : emissao || competenciaDaNota(nota, documento.competencia);
-      if (dentro(competencia)) adicionar(nota, notas);
+      if (dentro(competencia)) adicionar(nota, "nota", notas, competencia);
     }
   }
 
@@ -101,7 +108,8 @@ export function anexosDoPacote(
       const relatorioNomeado = /\b(RELATORIO|DIAGNOSTICO)\b/.test(nome) &&
         !/\b(FOTO|FOTOS|ENTREGA DE MUDAS|LISTA|PRESENCA)\b/.test(nome);
       const imagem = /^image\//i.test(anexo.tipo || "") || /\.(jpe?g|png|webp|heic|tiff?)$/i.test(nome);
-      adicionar(anexo, !imagem && (relatorioOriginal || relatorioNomeado) ? tecnicos : fisica);
+      const tecnico = !imagem && (relatorioOriginal || relatorioNomeado);
+      adicionar(anexo, tecnico ? "relatorio" : imagem ? "imagem" : "fisica", tecnico ? tecnicos : fisica, relatorio.competencia);
     }
   }
   return entradas;

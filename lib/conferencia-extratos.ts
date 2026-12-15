@@ -1,6 +1,6 @@
 import { numeroMonetario } from "./moeda";
 
-export type Saida = { data: string; descricao: string; centavos: number };
+export type Saida = { data: string; descricao: string; centavos: number; pagina?: number };
 
 const meses = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"];
 
@@ -9,8 +9,11 @@ export function lerSaidas(texto: string, inicio: string, fim = inicio) {
   let linhasSemIndicador = 0;
   let competenciaPagina = "";
   let data = "";
+  let pagina: number | undefined;
   for (const linha of texto.split(/\r?\n/)) {
-    if (/^\[PÁGINA \d+\]/.test(linha)) {
+    const marcadorPagina = linha.match(/^\[PÁGINA (\d+)\]/);
+    if (marcadorPagina) {
+      pagina = Number(marcadorPagina[1]);
       competenciaPagina = "";
       data = "";
       continue;
@@ -56,7 +59,7 @@ export function lerSaidas(texto: string, inicio: string, fim = inicio) {
       continue;
     }
     const centavos = Math.round(numeroMonetario(valor[2]) * 100);
-    if (centavos > 0) saidas.push({ data: dataSaida, descricao, centavos });
+    if (centavos > 0) saidas.push({ data: dataSaida, descricao, centavos, ...(pagina ? {pagina} : {}) });
   }
   return { saidas, linhasSemIndicador };
 }
@@ -144,4 +147,38 @@ export function conciliarSaidas<T extends NotaConciliacao>(saidas: Saida[], nota
     return {situacao, candidatas, mesmoMes};
   });
   return {lancamentos, vinculadas, paraRevisar};
+}
+
+export type NotaParaConferencia = NotaConciliacao & {
+  numero: string;
+  chaveNfe?: string;
+  sha256?: string;
+};
+
+export function localizarPossiveisDuplicidades<T extends NotaParaConferencia>(notas: readonly T[]) {
+  const indices = new Map<string, {motivo: string; notas: Map<string, T>}>();
+  function indexar(chave: string, motivo: string, nota: T) {
+    const grupo = indices.get(chave) ?? {motivo, notas: new Map<string, T>()};
+    grupo.notas.set(nota.key, nota);
+    indices.set(chave, grupo);
+  }
+  for (const nota of notas) {
+    const hash = String(nota.sha256 || "").trim().toLowerCase();
+    const chave = String(nota.chaveNfe || "").replace(/[\s.-]/g, "");
+    const emissor = String(nota.cnpjPrestador || "").replace(/\D/g, "");
+    const numero = String(nota.numero || "").trim().replace(/[.\s]/g, "").replace(/^0+(?=\d)/, "");
+    if (/^[a-f0-9]{64}$/.test(hash)) indexar("arquivo:" + hash, "Mesmo arquivo (SHA-256)", nota);
+    if (/^\d{44}$/.test(chave)) indexar("nfe:" + chave, "Mesma chave de acesso da NF-e", nota);
+    if (/^\d{14}$/.test(emissor) && /^\d+$/.test(numero) && numero !== "0" && nota.centavos !== null)
+      indexar(JSON.stringify([emissor, numero, nota.centavos]), "Mesmo CNPJ, número e valor", nota);
+  }
+  const grupos = new Map<string, {motivos: string[]; notas: T[]}>();
+  for (const {motivo, notas: porChave} of indices.values()) {
+    if (porChave.size < 2) continue;
+    const chave = JSON.stringify([...porChave.keys()].sort());
+    const grupo = grupos.get(chave) ?? {motivos: [], notas: [...porChave.values()]};
+    grupo.motivos.push(motivo);
+    grupos.set(chave, grupo);
+  }
+  return [...grupos.values()];
 }

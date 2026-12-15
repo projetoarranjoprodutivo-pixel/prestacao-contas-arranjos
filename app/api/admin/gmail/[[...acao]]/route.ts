@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
-import { getAdminUser } from "@/lib/admin";
+import { getAdminUser, isAdminEmail } from "@/lib/admin";
+import { escopoLeituraGmail } from "@/lib/gmail-revisao";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -39,7 +40,7 @@ async function prepararBanco(db: D1Database) {
   ]);
 }
 
-function voltar(resultado: "conectado" | "cancelado" | "falha") {
+function voltar(resultado: "conectado" | "cancelado" | "falha" | "leitura-conectada" | "leitura-removida" | "leitura-conta-incorreta" | "leitura-falha") {
   return new Response(null, {status: 303, headers: {
     Location: rota + "?resultado=" + resultado,
     "Cache-Control": "no-store",
@@ -59,7 +60,18 @@ export async function POST(request: Request) {
   const {DB: db, GMAIL_CLIENT_ID: clientId, GMAIL_CLIENT_SECRET: segredo} = config;
   if (!db || !clientId || !segredo) return voltar("falha");
 
-  const estado = base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const finalidade = (await request.formData().catch(() => null))?.get("finalidade");
+  const leitura = finalidade === "leitura";
+  const desconectar = finalidade === "remover-leitura";
+  if ((leitura || desconectar) && !isAdminEmail(admin.email)) {
+    return new Response("Acesso restrito.", {status: 403});
+  }
+  if (desconectar) {
+    const existe = await db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'gmail_revisao_leitura'").first();
+    if (existe) await db.prepare("DELETE FROM gmail_revisao_leitura WHERE usuario = ?").bind(admin.userId).run();
+    return voltar("leitura-removida");
+  }
+  const estado = (leitura ? "leitura_" : "") + base64url(crypto.getRandomValues(new Uint8Array(32)));
   const verificador = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const desafio = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(verificador))));
   await prepararBanco(db);
@@ -69,7 +81,7 @@ export async function POST(request: Request) {
   ]);
   const parametros = new URLSearchParams({
     client_id: clientId, redirect_uri: retorno, response_type: "code",
-    scope: "openid email " + escopo, access_type: "offline", prompt: "select_account consent",
+    scope: "openid email " + (leitura ? escopoLeituraGmail : escopo), access_type: "offline", prompt: "select_account consent",
     state: estado, code_challenge: desafio, code_challenge_method: "S256",
   });
   return new Response(null, {status: 303, headers: {
@@ -89,13 +101,16 @@ export async function GET(request: Request) {
     const estado = url.searchParams.get("state");
     const cookieEstado = request.headers.get("cookie")?.split(/;\s*/).find(item => item.startsWith(cookie + "="))?.slice(cookie.length + 1);
     if (!db || !clientId || !segredo || !estado || estado !== cookieEstado) return voltar("falha");
+    const leitura = estado.startsWith("leitura_");
+    const falhaOAuth = leitura ? "leitura-falha" : "falha";
     try {
+      if (leitura && !isAdminEmail(admin.email)) return voltar(falhaOAuth);
       const sessao = await db.prepare("DELETE FROM gmail_oauth_estados WHERE estado = ? AND usuario = ? AND expira >= ? RETURNING verificador")
         .bind(estado, admin.userId, Date.now()).first<{ verificador: string }>();
-      if (!sessao) return voltar("falha");
+      if (!sessao) return voltar(falhaOAuth);
       if (url.searchParams.has("error")) return voltar("cancelado");
       const code = url.searchParams.get("code");
-      if (!code) return voltar("falha");
+      if (!code) return voltar(falhaOAuth);
       const resposta = await fetch("https://oauth2.googleapis.com/token", {
         method: "POST",
         body: new URLSearchParams({
@@ -103,23 +118,33 @@ export async function GET(request: Request) {
           client_id: clientId, client_secret: segredo, code_verifier: sessao.verificador,
         }),
       });
-      if (!resposta.ok) return voltar("falha");
+      if (!resposta.ok) return voltar(falhaOAuth);
       const dados = await resposta.json<{access_token?: string; refresh_token?: string; scope?: string}>();
-      if (!dados.access_token || !dados.refresh_token || !dados.scope?.split(/\s+/).includes(escopo)) return voltar("falha");
+      if (!dados.access_token || !dados.refresh_token || !dados.scope?.split(/\s+/).includes(leitura ? escopoLeituraGmail : escopo)) return voltar(falhaOAuth);
       const identidade = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
         headers: {Authorization: "Bearer " + dados.access_token},
       });
-      if (!identidade.ok) return voltar("falha");
+      if (!identidade.ok) return voltar(falhaOAuth);
       const perfil = await identidade.json<{email?: string; email_verified?: boolean}>();
       const email = perfil.email?.trim().toLowerCase();
-      if (!perfil.email_verified || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return voltar("falha");
+      if (!perfil.email_verified || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return voltar(falhaOAuth);
+      if (leitura) {
+        if (email !== contaPrincipal) return voltar("leitura-conta-incorreta");
+        await db.prepare(`CREATE TABLE IF NOT EXISTS gmail_revisao_leitura (
+          usuario TEXT PRIMARY KEY, token_cifrado TEXT NOT NULL
+        )`).run();
+        const token = await protegerToken(dados.refresh_token, segredo, admin.userId, email + ":leitura");
+        await db.prepare(`INSERT INTO gmail_revisao_leitura VALUES (?, ?)
+          ON CONFLICT(usuario) DO UPDATE SET token_cifrado = excluded.token_cifrado`).bind(admin.userId, token).run();
+        return voltar("leitura-conectada");
+      }
       const token = await protegerToken(dados.refresh_token, segredo, admin.userId, email);
       await db.prepare(`INSERT INTO gmail_contas_remetentes VALUES (?, ?, ?)
         ON CONFLICT(usuario, email) DO UPDATE SET token_cifrado = excluded.token_cifrado`)
         .bind(admin.userId, email, token).run();
       return voltar("conectado");
     } catch {
-      return voltar("falha");
+      return voltar(falhaOAuth);
     }
   }
 
@@ -132,8 +157,16 @@ export async function GET(request: Request) {
       .bind(admin.userId).all<{email: string}>();
     return registros.results;
   })() : [];
+  const podeLer = isAdminEmail(admin.email);
+  const leituraAtiva = db && disponivel && podeLer
+    && await db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'gmail_revisao_leitura'").first()
+    && await db.prepare("SELECT 1 FROM gmail_revisao_leitura WHERE usuario = ?").bind(admin.userId).first();
   const resultado = url.searchParams.get("resultado");
   const mensagem = resultado === "conectado" ? "Conta autorizada pelo Google."
+    : resultado === "leitura-conectada" ? "Consulta de anexos autorizada pelo Google."
+    : resultado === "leitura-removida" ? "Conexão de leitura removida do painel. A conta remetente não foi alterada."
+    : resultado === "leitura-conta-incorreta" ? "Autorize apenas a caixa principal do projeto para consultar anexos."
+    : resultado === "leitura-falha" ? "O Google não concluiu a autorização de leitura. Confira a configuração e a permissão concedida."
     : resultado === "cancelado" ? "Autorização cancelada."
     : resultado === "falha" ? "O Google não concluiu a autorização. Confira o usuário de teste, a permissão de envio e as credenciais do Worker." : "";
   const lista = contas.map(item => "<li>" + htmlSeguro(item.email) + "</li>").join("");
@@ -146,6 +179,7 @@ export async function GET(request: Request) {
     ${lista ? "<h2>Contas autorizadas</h2><ul>" + lista + "</ul>" : "<p>Nenhuma conta autorizada.</p>"}
     ${mensagem ? '<p role="status">' + mensagem + "</p>" : ""}
     ${disponivel ? '<form method="post"><button>Incluir conta de e-mail</button></form>' : "<p>Configuração pendente no Worker: " + pendentes.join(", ") + ".</p>"}
+    ${disponivel && podeLer ? '<section id="consulta-anexos"><h2>Consulta de anexos em Pendências</h2><p>O Google pedirá uma autorização adicional, somente de leitura, para a caixa principal do projeto. O piloto consulta nomes de anexos relacionados às pendências selecionadas e não baixa arquivos, envia e-mails nem dá baixa nos documentos.</p><form method="post"><button name="finalidade" value="leitura">' + (leituraAtiva ? "Reconectar consulta de anexos" : "Autorizar consulta de anexos") + '</button></form>' + (leituraAtiva ? '<form method="post"><button name="finalidade" value="remover-leitura">Remover conexão de leitura do painel</button></form>' : '') + '</section>' : ''}
     </main></html>`, {headers: {
     "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
