@@ -1,8 +1,5 @@
 import { gmailConfig, listarRemetentes, prepararEnvio } from "@/lib/gmail-pendencias";
 import { EnviarPendencias } from "./enviar-pendencias";
-import { RevisaoGmailPendencias } from "./revisao-gmail-pendencias";
-import { prepararConsultaGmail } from "@/lib/gmail-revisao";
-import { emailDeConsulta, type PendenciaRevisao } from "@/lib/gmail-revisao-candidatos";
 import PdfMudas from "./pdf-mudas";
 import { listarAtividadesDeMudasOficiais } from "@/db/entregas-mudas";
 import PesquisaNotasPdf from "./pesquisa-notas-pdf";
@@ -309,50 +306,13 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
   const destinatariosEnvio = usuarios.filter(usuario => idsParaEnvio.has(usuario.id));
   const mensagensEnvio = destinatariosEnvio.flatMap(usuario => {
     const email = emailDePendencias(usuario, pendenciasParaEnvio);
-    return email ? [{colaboradorId: usuario.id, nome: usuario.nomeCompleto, destinatario: email.destinatario, assunto: email.assunto, html: email.html}] : [];
+    return email ? [{nome: usuario.nomeCompleto, destinatario: email.destinatario, assunto: email.assunto, html: email.html}] : [];
   });
   const { DB: bancoGmail, GMAIL_CLIENT_ID: idGmail, GMAIL_CLIENT_SECRET: segredoGmail } = gmailConfig;
   const contasEnvio = aba === "pendencias" && admin && bancoGmail && idGmail && segredoGmail
     ? await listarRemetentes(bancoGmail, admin.userId) : [];
   const comprovanteEnvio = admin && segredoGmail && contasEnvio.length && mensagensEnvio.length
     ? await prepararEnvio(admin.userId, mensagensEnvio, segredoGmail) : "";
-  const podeRevisarGmail = aba === "pendencias" && !!admin && isAdminEmail(admin.email);
-  const idsSemConsultaGmail: number[] = [];
-  const cadastroEmailGmail = new Map<string, number>();
-  if (podeRevisarGmail) for (const usuario of usuarios) {
-    const email = usuario.email.trim().toLowerCase();
-    if (email) cadastroEmailGmail.set(email, (cadastroEmailGmail.get(email) ?? 0) + 1);
-  }
-  const usuariosGmail = new Map(destinatariosEnvio.map(u => [u.id, u]));
-  const pendenciasPorMesGmail = new Map<string, Map<number, Map<string, PendenciaRevisao>>>();
-  if (podeRevisarGmail) for (const item of pendenciasParaEnvio) {
-    const usuario = usuariosGmail.get(item.colaboradorId);
-    if (!usuario) continue;
-    const email = usuario.email.trim().toLowerCase();
-    if (!emailDeConsulta.test(email) || cadastroEmailGmail.get(email) !== 1) {
-      if (!idsSemConsultaGmail.includes(usuario.id)) idsSemConsultaGmail.push(usuario.id);
-      continue;
-    }
-    const pessoas = pendenciasPorMesGmail.get(item.competencia) ?? new Map<number, Map<string, PendenciaRevisao>>();
-    pendenciasPorMesGmail.set(item.competencia, pessoas);
-    const associacoes = pessoas.get(usuario.id) ?? new Map<string, PendenciaRevisao>();
-    pessoas.set(usuario.id, associacoes);
-    const alvo = associacoes.get(item.associacao) ?? {id: usuario.id, nome: usuario.nomeCompleto, email,
-      associacao: item.associacao, vinculos: associacoesVinculadas(usuario), tipos: []};
-    if (!alvo.tipos.includes(item.tipo)) alvo.tipos.push(item.tipo);
-    associacoes.set(item.associacao, alvo);
-  }
-  const consultasGmail: {competencia: string; consulta: string}[] = [];
-  if (podeRevisarGmail && admin && bancoGmail && idGmail && segredoGmail)
-    for (const [competencia, pessoas] of [...pendenciasPorMesGmail].sort(([a], [b]) => a.localeCompare(b))) {
-      const alvos = [...pessoas.values()];
-      for (let i = 0; i < alvos.length; i += 8) {
-        const pendencias = alvos.slice(i, i + 8).flatMap(grupo => [...grupo.values()]);
-        consultasGmail.push({competencia, consulta: await prepararConsultaGmail({
-          usuario: admin.userId, competencia, associacao: associacaoPendencias ?? "todas", pendencias,
-        }, segredoGmail)});
-      }
-    }
   const colaboradoresEsperados=aba==="pendencias"?mesesEncerrados.flatMap(competenciaPendente=>usuarios.filter(u=>admitidoNaCompetencia(u,competenciaPendente)).flatMap(u=>associacoesVinculadas(u).map(associacao=>({...u,associacao,competencia:competenciaPendente})))):[];
   const associacaoDocumentos=associacoesAtivas.includes(String(params.associacaoDocumentos||""))?String(params.associacaoDocumentos):"";
   const documentosFiltrados=documentosDasAssociacoes.filter(item=>competenciasSelecionadas.includes(item.competencia)&&(!associacaoDocumentos||item.associacao===associacaoDocumentos));
@@ -490,13 +450,7 @@ export default async function AdminPage({searchParams}:{searchParams:Promise<{co
     {aba==="usuarios"&&<ModuloRecolhivel className="mt-6 rounded-2xl border bg-white p-4 shadow-sm sm:p-5" titulo="Cadastro de usuários por cargo" memoria={`modulo-11`}><h2 className="text-lg font-bold">Cadastro de usuários por cargo</h2><p className="text-sm text-slate-600">Relação completa dos colaboradores cadastrados.</p><form className="mt-4 flex flex-col gap-2 rounded-xl bg-slate-50 p-3 sm:flex-row"><input type="hidden" name="aba" value="usuarios"/>{competenciasSelecionadas.map(valor=><input key={valor} type="hidden" name="competencias" value={valor}/>)}<input name="pesquisa" defaultValue={pesquisa} placeholder="PESQUISAR POR NOME, E-MAIL, CARGO, ASSOCIAÇÃO, MUNICÍPIO OU DOCUMENTO" className="h-11 flex-1 rounded-lg border bg-white px-4 text-sm"/><button className="h-11 rounded-lg bg-emerald-800 px-5 text-sm font-black text-white">PESQUISAR</button>{pesquisa&&<a href={`/admin?aba=usuarios&${queryCompetencias}`} className="inline-flex h-11 items-center justify-center rounded-lg border px-4 text-sm font-black text-slate-700">LIMPAR</a>}</form><div className="mt-3 flex flex-wrap items-center justify-between gap-3"><p className="text-sm font-bold text-emerald-800">{usuariosFiltrados.length} COLABORADOR(ES) ENCONTRADO(S)</p><div className="flex flex-wrap gap-2"><a href={`/api/admin/colaboradores/pdf?simplificado=1&pesquisa=${encodeURIComponent(pesquisa)}`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-emerald-800 px-4 py-2 text-sm font-black text-emerald-900"><Printer className="h-4 w-4"/>IMPRIMIR CADASTRO SIMPLIFICADO</a><a href={`/api/admin/colaboradores/pdf?basico=1&pesquisa=${encodeURIComponent(pesquisa)}`} target="_blank" rel="noopener noreferrer" className="inline-flex h-11 items-center gap-2 rounded-lg bg-emerald-800 px-4 text-sm font-black text-white"><Printer className="h-4 w-4"/>IMPRIMIR CADASTROS</a></div></div><div className="mt-4 max-w-full overflow-x-auto"><table className="w-max min-w-full table-auto text-left text-sm [&_th]:whitespace-nowrap [&_th]:px-4 [&_th]:py-3 [&_td]:whitespace-nowrap [&_td]:px-4 [&_td]:py-3 [&_td]:align-middle [&_th:last-child]:sticky [&_th:last-child]:right-0 [&_th:last-child]:z-10 [&_th:last-child]:bg-white [&_td:last-child]:sticky [&_td:last-child]:right-0 [&_td:last-child]:bg-white"><thead><tr className="border-b text-slate-500"><th className="py-2">Nome</th><th>E-mail</th><th>Cargo</th><th>Associações</th><th>Municípios atendidos</th><th>MEI/CNPJ</th><th>Nome empresarial</th><th>CFTA/CREA</th><th>Data de admissão</th><th>Data de saída</th><th>Validade do documento</th><th>Ações</th></tr></thead><tbody>{[...usuariosFiltrados].sort((a,b)=>a.cargo.localeCompare(b.cargo)||a.nomeCompleto.localeCompare(b.nomeCompleto)).map(u=>{let municipios:string[]=[];let associacoesUsuario:string[]=[];try{municipios=JSON.parse(u.municipiosAtendidosJson||"[]");}catch{}try{associacoesUsuario=JSON.parse(u.associacoesJson||"[]");}catch{}if(!associacoesUsuario.length&&u.associacao)associacoesUsuario=[u.associacao];return <tr key={u.id} className="border-b"><td className="py-3 font-semibold">{u.nomeCompleto}</td><td>{u.email}</td><td>{u.cargo}</td><td>{associacoesUsuario.join(", ")||"-"}</td><td>{municipios.join(", ")||"-"}</td><td>{u.mei||"-"}</td><td>{u.nomeEmpresarial||"-"}</td><td>{u.cftaCrea||"-"}</td><td className="font-bold text-emerald-800">{formatarData(u.dataAdmissao||"2026-03-17")}</td><td>{u.dataSaida?formatarData(u.dataSaida):"-"}</td><td className={u.documentoValidade<hoje?"font-bold text-red-700":""}>{u.documentoValidade}</td><td><ColaboradorAcoes item={{id:u.id,nomeCompleto:u.nomeCompleto,email:u.email,cargo:u.cargo,associacoes:associacoesUsuario,municipios,mei:u.mei||"",nomeEmpresarial:u.nomeEmpresarial||"",cftaCrea:u.cftaCrea||"",documentoValidade:u.documentoValidade,dataSaida:u.dataSaida||"",dataAdmissao:u.dataAdmissao||"2026-03-17"}}/></td></tr>})}{!usuariosFiltrados.length&&<tr><td colSpan={12} className="py-8 text-center font-bold text-slate-500">NENHUM COLABORADOR ENCONTRADO.</td></tr>}</tbody></table></div></ModuloRecolhivel>}
     {aba==="acessos"&&<><UsuariosAcesso usuarios={acessosDetalhados} associacoes={listaAssociacoes.filter(a=>a.ativo).map(a=>a.nome)} podeEditarSenhas={isAdminEmail(perfil.email)}/><div id="criar-administrador" className="scroll-mt-5"><SenhaAdmin associacoes={listaAssociacoes.filter(a=>a.ativo).map(a=>a.nome)}/></div></>}
     {admin&&aba==="horas"&&<ContadorHoras usuarios={usuarios} meses={mesesEncerrados}/>}
-    {aba==="pendencias"&&<div className="mt-6 space-y-3">{podeRevisarGmail ? <RevisaoGmailPendencias key={queryCompetencias + (associacaoPendencias || "") + (colaboradorPendencias?.id || "")}
-      contas={contasEnvio} comprovante={comprovanteEnvio}
-      destinatarios={mensagensEnvio.map(({nome,destinatario,colaboradorId})=>({nome,destinatario,colaboradorId}))}
-      semEmail={destinatariosEnvio.length-mensagensEnvio.length} consultas={consultasGmail}
-      associacao={associacaoPendencias} competencias={mesesEncerrados} idsSemConsulta={idsSemConsultaGmail}
-      configurado={!!(bancoGmail && idGmail && segredoGmail)}/>
-      : admin && <EnviarPendencias key={comprovanteEnvio} contas={contasEnvio} comprovante={comprovanteEnvio}
+    {aba==="pendencias"&&<div className="mt-6 space-y-3">{admin && <EnviarPendencias key={comprovanteEnvio} contas={contasEnvio} comprovante={comprovanteEnvio}
       destinatarios={mensagensEnvio.map(({nome,destinatario})=>({nome,destinatario}))}
       semEmail={destinatariosEnvio.length-mensagensEnvio.length}/>}<PendentesUnificados prestacoesPendentes={pendentesPrestacao} notasPendentes={notasServicoPendentes} esperados={colaboradoresEsperados} associacoes={associacoesAtivas} associacaoSelecionada={params.associacaoPendencias} colaboradorSelecionado={params.colaboradorPendencias} situacaoSelecionada={params.situacaoPendencias} cadastroColaboradores={usuarios} pendenciasEmail={pendenciasEmail} queryCompetencias={queryCompetencias}
       obterPrestacaoId={(u,mes)=>prestacoesPorCompetencia.get(chavePrestacaoPendencia(u.authUserId,mes,u.associacao))}
